@@ -1,0 +1,24 @@
+# Environment and secrets
+.env
+.pgpass
+config/config
+*.local
+
+# Logs and runtime data
+*.log
+logs/
+tmp/
+.tmp/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Test artifacts
+tests/tmp/
+*.tap

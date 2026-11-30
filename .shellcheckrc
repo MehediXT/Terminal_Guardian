@@ -1,0 +1,7 @@
+# ShellCheck configuration for Terminal Guardian
+shell=bash
+enable=all
+# Follow sourced files relative to script location
+external-sources=true
+source-path=SCRIPTDIR
+source-path=SCRIPTDIR/..
