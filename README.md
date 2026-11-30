@@ -2,19 +2,19 @@
 
 > Your personal productivity and Linux system guardian.
 
-Terminal Guardian (`tg`) is a modular, Linux-first, offline-first terminal application written in **Bash**, backed by **PostgreSQL**, and optionally enhanced with a local LLM via **Ollama**.
+Terminal Guardian (`tg`) is a modular, Linux-first, offline-first terminal application written in **Bash**, backed by **PostgreSQL** (with automatic local **SQLite** fallback & sync when offline), and optionally enhanced with a local LLM via **Ollama**.
 
 ![Terminal Guardian Productivity Dashboard](Terminal%20Guardian%20Productivity%20Dashboard.png)
 
 ## Features
 
-- **Productivity Manager (`tg task`)**: Manage tasks with `add`, `list`, `today`, `show`, `update`, `complete`, `delete`, and `overdue`.
+- **Productivity Manager (`tg task`, `tg category`)**: Manage tasks (`add`, `list`, `today`, `show`, `update`, `complete`, `reopen`, `delete`, `overdue`) and categories (`list`, `add`, `delete`) backed by PostgreSQL.
 - **Focus Manager (`tg focus`)**: Track deliberate focus sessions tied to tasks (`start`, `pause`, `resume`, `stop`, `history`).
 - **Linux System Monitor (`tg system`)**: Inspect `status`, `cpu`, `memory`, `disk`, `network`, and `processes`.
 - **Alerts & Notifications (`tg alerts`)**: Manage alert rules and history (`list`, `history`, `config`, `check`) with `notify-send` desktop notifications and `systemd` user timer support.
 - **Local AI Assistant (`tg ai`)**: Optional Ollama integration (`chat`, `plan`, `breakdown`, `review`, `explain-system`) running locally without sending data to cloud APIs.
 - **Reports & Analytics (`tg report`)**: Generate `daily` and `weekly` productivity and system summaries.
-- **Database Management (`tg db`)**: Check, migrate, and inspect PostgreSQL database status (`check`, `migrate`, `status`).
+- **Database Management (`tg db`)**: Check, migrate, sync, and inspect database status (`check`, `migrate`, `sync`, `status`). In `auto` mode, falls back to local SQLite (`~/.local/share/terminal-guardian/terminal_guardian.db`) when PostgreSQL is unavailable and syncs offline data once PostgreSQL connects.
 
 ## Project Structure
 
@@ -43,7 +43,7 @@ Terminal_Guardian/
 
 ## Dependencies
 
-- **Required**: `bash`, `psql` (PostgreSQL), `jq`, `curl`, `notify-send`
+- **Required**: `bash`, `sqlite3` (or `psql` for PostgreSQL), `jq`, `curl`, `notify-send`
 - **Optional**: `ollama` (local AI assistant), `shellcheck` (linting), `bats` (test runner)
 
 Check what is installed on your machine:

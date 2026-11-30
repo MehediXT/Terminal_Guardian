@@ -41,7 +41,8 @@ Options:
 
 Commands:
   dashboard             Launch Terminal Guardian dashboard (default)
-  task                  Manage tasks (add, list, today, show, update, complete, delete, overdue)
+  task                  Manage tasks (add, list, today, show, update, complete, reopen, delete, overdue)
+  category              Manage task categories (list, add, delete)
   focus                 Manage focus sessions (start, pause, resume, stop, history)
   system                Inspect Linux system metrics (status, cpu, memory, disk, network, processes)
   alerts                Manage alert rules and history (list, history, config, check)
@@ -72,13 +73,8 @@ tg_load_module() {
 }
 
 tg_dashboard_cmd() {
-    printf 'Terminal Guardian v%s — Dashboard\n' "$TG_VERSION"
-    tg_print_hr
-    printf 'Config:   %s\n' "$TG_CONFIG_FILE"
-    printf 'Database: %s@%s:%s/%s\n' "$TG_DB_USER" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME"
-    printf 'Ollama:   %s (model: %s)\n' "$TG_OLLAMA_HOST" "${TG_OLLAMA_MODEL:-unset}"
-    tg_print_hr
-    printf 'Run "tg --help" to view available commands.\n'
+    tg_load_module "ui/dashboard.sh"
+    tg_ui_dashboard "$@"
 }
 
 tg_system_cmd() {
@@ -148,8 +144,13 @@ tg_route_command() {
             tg_dashboard_cmd "$@"
             ;;
         task)
+            tg_load_module "productivity/categories.sh"
             tg_load_module "productivity/tasks.sh"
             tg_task_cmd "$@"
+            ;;
+        category)
+            tg_load_module "productivity/categories.sh"
+            tg_category_cmd "$@"
             ;;
         focus)
             tg_load_module "productivity/focus.sh"
@@ -236,6 +237,13 @@ main() {
     done
 
     tg_config_load "$config_override"
+    if [[ -n "$config_override" ]]; then
+        TG_CONFIG_OVERRIDE_ACTIVE="true"
+    else
+        TG_CONFIG_OVERRIDE_ACTIVE="false"
+        tg_db_load_env
+    fi
+    export TG_CONFIG_OVERRIDE_ACTIVE
     tg_route_command "$@"
 }
 
