@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Terminal Guardian CLI entry point and command router.
+
+set -euo pipefail
+
+_tg_resolve_root() {
+    local source_path
+    source_path="$(readlink -f "${BASH_SOURCE[0]}")"
+    local bin_dir
+    bin_dir="$(cd "$(dirname "$source_path")" && pwd)"
+    cd "$bin_dir/.." && pwd
+}
+
+readonly TG_ROOT_DIR="${TG_ROOT_DIR:-$(_tg_resolve_root)}"
+readonly TG_SRC_DIR="$TG_ROOT_DIR/src"
+
+# Load core modules in dependency order
+# shellcheck source=../src/core/utils.sh
+source "$TG_SRC_DIR/core/utils.sh"
+# shellcheck source=../src/core/logger.sh
+source "$TG_SRC_DIR/core/logger.sh"
+# shellcheck source=../src/core/config.sh
+source "$TG_SRC_DIR/core/config.sh"
+# shellcheck source=../src/core/validation.sh
+source "$TG_SRC_DIR/core/validation.sh"
+# shellcheck source=../src/core/database.sh
+source "$TG_SRC_DIR/core/database.sh"
+
+tg_print_usage() {
+    cat <<EOF
+Terminal Guardian v${TG_VERSION}
+Your personal productivity and Linux system guardian.
+
+Usage:
+  tg [options] [command] [subcommand] [args...]
+
+Options:
+  -c, --config <path>   Path to configuration file
+  -v, --version         Show version and exit
+  -h, --help            Show this help message and exit
+
+Commands:
+  dashboard             Launch Terminal Guardian dashboard (default)
+  task                  Manage tasks (add, list, today, show, update, complete, delete, overdue)
+  focus                 Manage focus sessions (start, pause, resume, stop, history)
+  system                Inspect Linux system metrics (status, cpu, memory, disk, network, processes)
+  alerts                Manage alert rules and history (list, history, config, check)
+  ai                    Local Ollama AI assistant (chat, plan, breakdown, review, explain-system)
+  report                Generate reports (daily, weekly)
+  db                    Manage PostgreSQL database (check, migrate, status)
+  help                  Show help for Terminal Guardian or a specific command
+
+Examples:
+  tg
+  tg --help
+  tg db check
+  tg task today
+  tg focus start --task 12 --minutes 50
+  tg system status
+EOF
+}
+
+tg_load_module() {
+    local rel_path="$1"
+    local full_path="$TG_SRC_DIR/$rel_path"
+    if [[ ! -f "$full_path" ]]; then
+        tg_log_error "Module not found: $rel_path"
+        return "$TG_EXIT_ERROR"
+    fi
+    # shellcheck disable=SC1090
+    source "$full_path"
+}
+
+tg_dashboard_cmd() {
+    printf 'Terminal Guardian v%s — Dashboard\n' "$TG_VERSION"
+    tg_print_hr
+    printf 'Config:   %s\n' "$TG_CONFIG_FILE"
+    printf 'Database: %s@%s:%s/%s\n' "$TG_DB_USER" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME"
+    printf 'Ollama:   %s (model: %s)\n' "$TG_OLLAMA_HOST" "${TG_OLLAMA_MODEL:-unset}"
+    tg_print_hr
+    printf 'Run "tg --help" to view available commands.\n'
+}
+
+tg_system_cmd() {
+    local subcmd="${1:-status}"
+    shift || true
+
+    case "$subcmd" in
+        -h|--help|help)
+            cat <<'EOF'
+Usage: tg system <subcommand>
+
+Subcommands:
+  status     Show unified system summary
+  cpu        Show CPU utilization and load average
+  memory     Show RAM and swap usage
+  disk       Show disk capacity and usage
+  network    Show network interface traffic counters
+  processes  Show top processes by CPU/memory
+EOF
+            ;;
+        status)
+            tg_monitor_cpu "$@"
+            tg_monitor_memory "$@"
+            tg_monitor_disk "$@"
+            ;;
+        cpu)       tg_monitor_cpu "$@" ;;
+        memory)    tg_monitor_memory "$@" ;;
+        disk)      tg_monitor_disk "$@" ;;
+        network)   tg_monitor_network "$@" ;;
+        processes) tg_monitor_processes "$@" ;;
+        *)
+            tg_log_error "Unknown system subcommand: $subcmd"
+            return "$TG_EXIT_USAGE"
+            ;;
+    esac
+}
+
+tg_report_cmd() {
+    local subcmd="${1:-daily}"
+    shift || true
+
+    case "$subcmd" in
+        -h|--help|help)
+            cat <<'EOF'
+Usage: tg report <subcommand>
+
+Subcommands:
+  daily      Show daily productivity and system summary
+  weekly     Show weekly productivity and system summary
+EOF
+            ;;
+        daily)  tg_report_daily "$@" ;;
+        weekly) tg_report_weekly "$@" ;;
+        *)
+            tg_log_error "Unknown report subcommand: $subcmd"
+            return "$TG_EXIT_USAGE"
+            ;;
+    esac
+}
+
+tg_route_command() {
+    local command="${1:-dashboard}"
+    shift || true
+
+    case "$command" in
+        dashboard)
+            tg_dashboard_cmd "$@"
+            ;;
+        task)
+            tg_load_module "productivity/tasks.sh"
+            tg_task_cmd "$@"
+            ;;
+        focus)
+            tg_load_module "productivity/focus.sh"
+            tg_focus_cmd "$@"
+            ;;
+        system)
+            tg_load_module "monitor/cpu.sh"
+            tg_load_module "monitor/memory.sh"
+            tg_load_module "monitor/disk.sh"
+            tg_load_module "monitor/network.sh"
+            tg_load_module "monitor/processes.sh"
+            tg_system_cmd "$@"
+            ;;
+        alerts)
+            tg_load_module "alerts/rules.sh"
+            tg_load_module "alerts/notifications.sh"
+            tg_load_module "alerts/checker.sh"
+            tg_alerts_cmd "$@"
+            ;;
+        ai)
+            tg_load_module "ai/ollama.sh"
+            tg_load_module "ai/context.sh"
+            tg_load_module "ai/prompts.sh"
+            tg_load_module "ai/assistant.sh"
+            tg_ai_cmd "$@"
+            ;;
+        report)
+            tg_load_module "reports/daily.sh"
+            tg_load_module "reports/weekly.sh"
+            tg_report_cmd "$@"
+            ;;
+        db)
+            tg_db_cmd "$@"
+            ;;
+        help)
+            if [[ $# -gt 0 ]]; then
+                tg_route_command "$1" --help
+            else
+                tg_print_usage
+            fi
+            ;;
+        *)
+            tg_log_error "Unknown command: $command"
+            printf 'Run "tg --help" for usage.\n' >&2
+            return "$TG_EXIT_USAGE"
+            ;;
+    esac
+}
+
+main() {
+    local config_override=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                tg_print_usage
+                return "$TG_EXIT_OK"
+                ;;
+            -v|--version)
+                printf 'Terminal Guardian v%s\n' "$TG_VERSION"
+                return "$TG_EXIT_OK"
+                ;;
+            -c|--config)
+                if [[ $# -lt 2 || -z "$2" ]]; then
+                    tg_log_error "Option $1 requires a file path."
+                    return "$TG_EXIT_USAGE"
+                fi
+                config_override="$2"
+                shift 2
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                tg_log_error "Unknown option: $1"
+                printf 'Run "tg --help" for usage.\n' >&2
+                return "$TG_EXIT_USAGE"
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+
+    tg_config_load "$config_override"
+    tg_route_command "$@"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
