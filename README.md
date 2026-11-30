@@ -4,37 +4,52 @@
 
 Terminal Guardian (`tg`) is a modular, Linux-first, offline-first terminal application written in **Bash**, backed by **PostgreSQL**, and optionally enhanced with a local LLM via **Ollama**.
 
+![Terminal Guardian Productivity Dashboard](Terminal%20Guardian%20Productivity%20Dashboard.png)
+
 ## Features
 
-- **Productivity Manager** (`tg task`): Tasks, categories, priorities, statuses, deadlines, and completion history.
-- **Focus Manager** (`tg focus`): Deliberate work sessions tied to tasks with reliable duration tracking.
-- **Linux System Monitor** (`tg system`): Read-only monitoring of CPU, memory, disk, network, processes, and battery via `/proc`, `/sys`, and GNU/Linux tools.
-- **Alerts & Notifications** (`tg alerts`): Configurable thresholds, cooldowns, alert history, `notify-send` alerts, and `systemd` user timer support.
-- **Local AI Assistant** (`tg ai`): Optional Ollama integration for daily planning, task breakdown, review, and system explanations without executing shell commands or sending data to cloud APIs.
-- **Reports & Analytics** (`tg report`): Daily and weekly productivity and system summaries.
+- **Productivity Manager (`tg task`)**: Manage tasks with `add`, `list`, `today`, `show`, `update`, `complete`, `delete`, and `overdue`.
+- **Focus Manager (`tg focus`)**: Track deliberate focus sessions tied to tasks (`start`, `pause`, `resume`, `stop`, `history`).
+- **Linux System Monitor (`tg system`)**: Inspect `status`, `cpu`, `memory`, `disk`, `network`, and `processes`.
+- **Alerts & Notifications (`tg alerts`)**: Manage alert rules and history (`list`, `history`, `config`, `check`) with `notify-send` desktop notifications and `systemd` user timer support.
+- **Local AI Assistant (`tg ai`)**: Optional Ollama integration (`chat`, `plan`, `breakdown`, `review`, `explain-system`) running locally without sending data to cloud APIs.
+- **Reports & Analytics (`tg report`)**: Generate `daily` and `weekly` productivity and system summaries.
+- **Database Management (`tg db`)**: Check, migrate, and inspect PostgreSQL database status (`check`, `migrate`, `status`).
 
 ## Project Structure
 
 ```text
-terminal-guardian/
-├── bin/tg                  # CLI entry point and command router
+Terminal_Guardian/
+├── bin/tg                                         # CLI entry point and command router
 ├── src/
-│   ├── core/               # Config, logging, utils, validation, database
-│   ├── productivity/       # Tasks, categories, focus sessions, reminders
-│   ├── monitor/            # CPU, memory, disk, network, processes
-│   ├── alerts/             # Rules, threshold checker, desktop notifications
-│   ├── ai/                 # Ollama client, prompts, context, assistant
-│   └── reports/            # Daily and weekly summaries
+│   ├── core/                                      # Config, logging, utils, validation, database
+│   ├── productivity/                              # Tasks, categories, focus sessions, reminders
+│   ├── monitor/                                   # CPU, memory, disk, network, processes
+│   ├── alerts/                                    # Rules, checker, desktop notifications
+│   ├── ai/                                        # Ollama client, prompts, context, assistant
+│   └── reports/                                   # Daily and weekly summaries
 ├── database/
-│   ├── migrations/         # Ordered PostgreSQL SQL migrations
-│   └── seeds/              # Optional seed scripts
-├── config/                 # Example configuration template
-├── systemd/                # User service and timer units
-├── tests/                  # Bats-core test suites
-├── docs/                   # Architecture, database design, and usage docs
-├── install.sh              # User-level installation script
-├── uninstall.sh            # User-level uninstallation script
-└── Makefile                # Lint, test, dependency check, install targets
+│   ├── migrations/                                # Ordered PostgreSQL SQL migrations
+│   └── seeds/                                     # Optional seed scripts
+├── systemd/                                       # User service and timer units
+├── tests/                                         # Bats-core test suites
+├── Terminal Guardian Productivity Dashboard.png   # Dashboard preview image
+├── install.sh                                     # User-level installation script
+├── uninstall.sh                                   # User-level uninstallation script
+├── Makefile                                       # Lint, test, dependency check, install targets
+├── LICENSE                                        # MIT license
+└── README.md
+```
+
+## Dependencies
+
+- **Required**: `bash`, `psql` (PostgreSQL), `jq`, `curl`, `notify-send`
+- **Optional**: `ollama` (local AI assistant), `shellcheck` (linting), `bats` (test runner)
+
+Check what is installed on your machine:
+
+```bash
+make check-deps
 ```
 
 ## Quick Start
@@ -47,10 +62,29 @@ make check-deps
 ./bin/tg --help
 
 # Install locally to ~/.local/bin/tg
-./install.sh
+make install
 ```
 
-See [docs/architecture.md](docs/architecture.md), [docs/database-design.md](docs/database-design.md), and [docs/usage.md](docs/usage.md) for detailed documentation, and [terminal_guardian_project_spec.md](terminal_guardian_project_spec.md) for the full project specification.
+### Common Commands
+
+```bash
+tg                                       # Launch Terminal Guardian dashboard
+tg db check                              # Verify PostgreSQL connection
+tg db migrate                            # Run database migrations
+tg task today                            # List today's tasks
+tg focus start --task 12 --minutes 50    # Start a 50-minute focus session
+tg system status                         # Show CPU, memory, and disk overview
+tg alerts check                          # Evaluate configured alert rules
+tg report daily                          # View daily summary
+```
+
+## Development
+
+```bash
+make lint       # Run ShellCheck on all bash scripts
+make test       # Run Bats test suite
+make uninstall  # Uninstall Terminal Guardian for current user
+```
 
 ## License
 
