@@ -29,7 +29,7 @@ test:
 	fi
 
 check-deps:
-	@for cmd in bash psql jq curl notify-send; do \
+	@for cmd in bash sqlite3 psql jq curl notify-send; do \
 		if command -v "$$cmd" >/dev/null 2>&1; then \
 			echo "[OK] $$cmd -> $$(command -v "$$cmd")"; \
 		else \

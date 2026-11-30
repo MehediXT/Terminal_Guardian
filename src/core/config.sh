@@ -13,7 +13,9 @@ tg_config_set_defaults() {
     TG_CONFIG_FILE="${TG_CONFIG_FILE:-$TG_CONFIG_DIR/config}"
     TG_LOG_FILE="${TG_LOG_FILE:-$TG_STATE_DIR/terminal-guardian.log}"
 
-    # PostgreSQL settings (prefer peer auth or ~/.pgpass instead of inline passwords)
+    # Database settings (auto = PostgreSQL when reachable, otherwise local SQLite)
+    TG_DB_BACKEND="${TG_DB_BACKEND:-auto}"
+    TG_SQLITE_PATH="${TG_SQLITE_PATH:-$TG_DATA_DIR/terminal_guardian.db}"
     TG_DB_HOST="${TG_DB_HOST:-localhost}"
     TG_DB_PORT="${TG_DB_PORT:-5432}"
     TG_DB_NAME="${TG_DB_NAME:-terminal_guardian}"
@@ -42,6 +44,7 @@ _tg_config_assign_allowed_key() {
     local val="$2"
 
     case "$key" in
+        TG_DB_BACKEND|TG_SQLITE_PATH|\
         TG_DB_HOST|TG_DB_PORT|TG_DB_NAME|TG_DB_USER|\
         TG_CPU_THRESHOLD|TG_MEMORY_THRESHOLD|TG_DISK_THRESHOLD|TG_ALERT_COOLDOWN_MINUTES|\
         TG_FOCUS_MINUTES|TG_BREAK_MINUTES|\
