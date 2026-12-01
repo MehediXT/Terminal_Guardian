@@ -308,30 +308,8 @@ _tg_ui_collect_system_metrics() {
 
 _tg_ui_quiet_psql() {
     command -v psql >/dev/null 2>&1 || return 1
-
-    if [[ "${TG_CONFIG_OVERRIDE_ACTIVE:-false}" != "true" ]] && declare -F tg_db_load_env >/dev/null 2>&1; then
-        tg_db_load_env
-    fi
-
-    local -a conn_args=()
-    if [[ -n "${TG_DATABASE_URL:-}" ]]; then
-        conn_args+=("$TG_DATABASE_URL")
-    else
-        conn_args+=(
-            -h "${TG_DB_HOST:-localhost}"
-            -p "${TG_DB_PORT:-5432}"
-            -U "${TG_DB_USER:-postgres}"
-            -d "${TG_DB_NAME:-terminal_guardian}"
-        )
-    fi
-
-    if [[ -n "${TG_DB_PASSWORD:-}" ]]; then
-        PGPASSWORD="$TG_DB_PASSWORD" PGCONNECT_TIMEOUT=2 \
-            psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q "$@" 2>/dev/null
-    else
-        PGCONNECT_TIMEOUT=2 \
-            psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q "$@" 2>/dev/null
-    fi
+    _tg_db_refresh_env
+    PGCONNECT_TIMEOUT=2 _tg_db_pg_exec -v ON_ERROR_STOP=1 -X -q "$@" 2>/dev/null
 }
 
 _tg_ui_quiet_sqlite() {
@@ -341,7 +319,27 @@ _tg_ui_quiet_sqlite() {
     db_path="$(tg_sqlite_path)"
     local sql="$1"
     shift
-    sqlite3 -bail "$@" "$db_path" <<< $'PRAGMA foreign_keys = ON;\n'"$sql" 2>/dev/null
+    _tg_sqlite_exec "$db_path" "$@" <<< $'PRAGMA foreign_keys = ON;\n'"$sql" 2>/dev/null
+}
+
+# Small TTL cache so slow lookups (Ollama, reports, ps) are not re-run on every
+# 1-second frame. Result is left in _UI_CACHE_OUT.
+declare -gA _UI_CACHE=() _UI_CACHE_TS=()
+_tg_ui_cached() {
+    local key="$1" ttl="$2"
+    shift 2
+    local now
+    printf -v now '%(%s)T' -1
+    if [[ -z "${_UI_CACHE_TS[$key]:-}" ]] || (( now - _UI_CACHE_TS[$key] >= ttl )); then
+        _UI_CACHE[$key]="$("$@" 2>/dev/null || true)"
+        _UI_CACHE_TS[$key]="$now"
+    fi
+    _UI_CACHE_OUT="${_UI_CACHE[$key]}"
+}
+
+_tg_ui_cache_clear() {
+    _UI_CACHE=()
+    _UI_CACHE_TS=()
 }
 
 _tg_ui_collect_db_data() {
@@ -359,8 +357,8 @@ _tg_ui_collect_db_data() {
     _UI_ACTIVITY_ROWS=()
 
     local backend=""
-    if declare -F tg_db_backend >/dev/null 2>&1; then
-        backend="$(tg_db_backend 2>/dev/null || true)"
+    if declare -F tg_db_resolve_backend >/dev/null 2>&1 && tg_db_resolve_backend >/dev/null 2>&1; then
+        backend="$_TG_RESOLVED_BACKEND"
     fi
     if [[ -z "$backend" ]]; then
         return 0
@@ -370,7 +368,7 @@ _tg_ui_collect_db_data() {
     if [[ "$backend" == "sqlite" ]]; then
         local q_search=""
         [[ -n "$search_query" ]] && q_search="$(tg_sqlite_quote "$search_query")"
-        local show_filter="t.status IN ('pending', 'in_progress') OR (t.status = 'completed' AND date(t.completed_at) = date('now', 'localtime'))"
+        local show_filter="t.status IN ('pending', 'in_progress') OR (t.status = 'completed' AND date(t.completed_at, 'localtime') = date('now', 'localtime'))"
         [[ "$show_all_tasks" == "true" ]] && show_filter="1=1"
         local search_filter="1=1"
         [[ -n "$search_query" ]] && search_filter="(LOWER(t.title) LIKE '%' || LOWER(${q_search}) || '%' OR LOWER(COALESCE(t.description, '')) LIKE '%' || LOWER(${q_search}) || '%')"
@@ -379,8 +377,8 @@ _tg_ui_collect_db_data() {
         if ! combined="$(
             _tg_ui_quiet_sqlite "
                 SELECT 'COUNTS',
-                    COALESCE(SUM(CASE WHEN status = 'completed' AND date(completed_at) = date('now', 'localtime') THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN status IN ('pending', 'in_progress') OR (status = 'completed' AND date(completed_at) = date('now', 'localtime')) THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN status = 'completed' AND date(completed_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN status IN ('pending', 'in_progress') OR (status = 'completed' AND date(completed_at, 'localtime') = date('now', 'localtime')) THEN 1 ELSE 0 END), 0),
                     '', '', '', ''
                 FROM tasks;
 
@@ -390,16 +388,17 @@ _tg_ui_collect_db_data() {
                 ORDER BY
                     CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END ASC,
                     CASE WHEN deadline IS NULL THEN 1 ELSE 0 END ASC,
-                    deadline ASC,
+                    datetime(deadline) ASC,
                     id ASC
                 LIMIT 1;
 
                 SELECT 'TASK', CAST(t.id AS TEXT), t.title, t.priority, t.status,
                     CASE
                         WHEN t.deadline IS NULL THEN '-'
-                        WHEN date(t.deadline) = date('now', 'localtime') THEN 'Today'
                         WHEN datetime(t.deadline) < datetime('now') AND t.status IN ('pending', 'in_progress') THEN 'Overdue'
-                        ELSE SUBSTR(t.deadline, 1, 10)
+                        WHEN date(t.deadline, 'localtime') = date('now', 'localtime') THEN 'Today'
+                        WHEN date(t.deadline, 'localtime') = date('now', 'localtime', '+1 day') THEN 'Tmrw'
+                        ELSE strftime('%m-%d', t.deadline, 'localtime')
                     END,
                     COALESCE(c.name, '-')
                 FROM tasks t
@@ -409,29 +408,30 @@ _tg_ui_collect_db_data() {
                     CASE WHEN t.status = 'completed' THEN 1 WHEN t.status = 'cancelled' THEN 2 ELSE 0 END ASC,
                     CASE t.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END ASC,
                     CASE WHEN t.deadline IS NULL THEN 1 ELSE 0 END ASC,
-                    t.deadline ASC,
+                    datetime(t.deadline) ASC,
                     t.id ASC
                 LIMIT ${task_limit};
 
-                SELECT 'ACT', ts_label, tag, summary, '', '', ''
+                SELECT 'ACT',
+                       CASE WHEN date(ts, 'localtime') = date('now', 'localtime')
+                            THEN strftime('%H:%M', ts, 'localtime')
+                            ELSE strftime('%m-%d', ts, 'localtime') END,
+                       tag, summary, '', '', ''
                 FROM (
-                    SELECT completed_at AS ts, SUBSTR(completed_at, 12, 5) AS ts_label,
-                           'Task' AS tag, 'Completed: ' || title AS summary
+                    SELECT completed_at AS ts, 'Task' AS tag, 'Completed: ' || title AS summary
                     FROM tasks WHERE status = 'completed' AND completed_at IS NOT NULL
                     UNION ALL
-                    SELECT created_at AS ts, SUBSTR(created_at, 12, 5) AS ts_label,
-                           'Task' AS tag, 'Created: ' || title AS summary
+                    SELECT created_at AS ts, 'Task' AS tag, 'Created: ' || title AS summary
                     FROM tasks
                     UNION ALL
-                    SELECT started_at AS ts, SUBSTR(started_at, 12, 5) AS ts_label,
-                           'Focus' AS tag, CAST(planned_minutes AS TEXT) || ' min session (' || status || ')' AS summary
+                    SELECT started_at AS ts, 'Focus' AS tag,
+                           CAST(planned_minutes AS TEXT) || ' min session (' || status || ')' AS summary
                     FROM focus_sessions
                     UNION ALL
-                    SELECT created_at AS ts, SUBSTR(created_at, 12, 5) AS ts_label,
-                           'Alert' AS tag, message AS summary
+                    SELECT created_at AS ts, 'Alert' AS tag, message AS summary
                     FROM alert_events
                 ) feed
-                ORDER BY ts DESC
+                ORDER BY datetime(ts) DESC
                 LIMIT 8;
             " -noheader -separator $'\x1f'
         )"; then
@@ -480,9 +480,10 @@ LIMIT 1;
 SELECT 'TASK', t.id::TEXT, t.title, t.priority, t.status,
     CASE
         WHEN t.deadline IS NULL THEN '-'
-        WHEN t.deadline::date = CURRENT_DATE THEN 'Today'
         WHEN t.deadline < NOW() AND t.status IN ('pending', 'in_progress') THEN 'Overdue'
-        ELSE TO_CHAR(t.deadline AT TIME ZONE 'UTC', 'Mon DD')
+        WHEN t.deadline::date = CURRENT_DATE THEN 'Today'
+        WHEN t.deadline::date = CURRENT_DATE + 1 THEN 'Tmrw'
+        ELSE TO_CHAR(t.deadline, 'MM-DD')
     END,
     COALESCE(c.name, '-')
 FROM tasks t
@@ -505,22 +506,20 @@ ORDER BY
     t.id ASC
 LIMIT :'task_limit'::INTEGER;
 
-SELECT 'ACT', ts_label, tag, summary, '', '', ''
+SELECT 'ACT',
+       CASE WHEN ts::date = CURRENT_DATE THEN TO_CHAR(ts, 'HH24:MI') ELSE TO_CHAR(ts, 'MM-DD') END,
+       tag, summary, '', '', ''
 FROM (
-    SELECT completed_at AS ts, TO_CHAR(completed_at, 'HH24:MI') AS ts_label,
-           'Task' AS tag, 'Completed: ' || title AS summary
+    SELECT completed_at AS ts, 'Task' AS tag, 'Completed: ' || title AS summary
     FROM tasks WHERE status = 'completed' AND completed_at IS NOT NULL
     UNION ALL
-    SELECT created_at AS ts, TO_CHAR(created_at, 'HH24:MI') AS ts_label,
-           'Task' AS tag, 'Created: ' || title AS summary
+    SELECT created_at AS ts, 'Task' AS tag, 'Created: ' || title AS summary
     FROM tasks
     UNION ALL
-    SELECT started_at AS ts, TO_CHAR(started_at, 'HH24:MI') AS ts_label,
-           'Focus' AS tag, planned_minutes::TEXT || ' min session (' || status || ')' AS summary
+    SELECT started_at AS ts, 'Focus' AS tag, planned_minutes::TEXT || ' min session (' || status || ')' AS summary
     FROM focus_sessions
     UNION ALL
-    SELECT created_at AS ts, TO_CHAR(created_at, 'HH24:MI') AS ts_label,
-           'Alert' AS tag, message AS summary
+    SELECT created_at AS ts, 'Alert' AS tag, message AS summary
     FROM alert_events
 ) feed
 ORDER BY ts DESC
@@ -558,19 +557,45 @@ SQL
 }
 
 # ---------------------------------------------------------------------------
-# Focus timer state & PostgreSQL persistence
+# Focus timer: a view over the shared, persisted focus module (focus.sh), so a
+# session started here keeps running after the dashboard closes and is visible
+# to `tg focus status` (and vice versa).
 # ---------------------------------------------------------------------------
 
 _tg_ui_focus_init() {
-    _FOCUS_STATE="idle"
     _FOCUS_PLANNED_MIN="${TG_FOCUS_MINUTES:-50}"
-    [[ ! "$_FOCUS_PLANNED_MIN" =~ ^[1-9][0-9]*$ ]] && _FOCUS_PLANNED_MIN=50
-    _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-    _FOCUS_ELAPSED_SEC=0
+    if [[ ! "$_FOCUS_PLANNED_MIN" =~ ^[1-9][0-9]*$ ]]; then
+        _FOCUS_PLANNED_MIN=50
+    fi
     _FOCUS_TASK_ID=""
     _FOCUS_TASK_TITLE=""
-    _FOCUS_DB_ID=""
-    _FOCUS_LAST_EPOCH=0
+    _tg_ui_focus_sync
+}
+
+# Mirror the persisted session into the _FOCUS_* view variables.
+_tg_ui_focus_sync() {
+    if tg_focus_load 2>/dev/null; then
+        _FOCUS_STATE="$_FS_STATE"
+        _FOCUS_REMAINING_SEC="$_FS_REMAINING"
+        _FOCUS_ELAPSED_SEC="$_FS_ELAPSED"
+        _FOCUS_SESSION_MIN="$_FS_PLANNED_MIN"
+        _FOCUS_SESSION_TITLE="${_FS_TASK_TITLE:-(no task)}"
+    else
+        _FOCUS_STATE="idle"
+        _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
+        _FOCUS_ELAPSED_SEC=0
+        _FOCUS_SESSION_MIN="$_FOCUS_PLANNED_MIN"
+        _FOCUS_SESSION_TITLE=""
+    fi
+}
+
+# Title shown in focus panels: the running session's task, else the chosen/top task.
+_tg_ui_focus_target_title() {
+    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+        printf '%s' "$_FOCUS_SESSION_TITLE"
+    else
+        printf '%s' "${_FOCUS_TASK_TITLE:-$_UI_TOP_TASK_TITLE}"
+    fi
 }
 
 _tg_ui_focus_format_mmss() {
@@ -579,63 +604,26 @@ _tg_ui_focus_format_mmss() {
     printf '%02d : %02d' "$(( secs / 60 ))" "$(( secs % 60 ))"
 }
 
-_tg_ui_focus_finish_db() {
-    local final_status="$1"
-    if [[ "$_DB_ONLINE" == "true" && -n "$_FOCUS_DB_ID" ]]; then
-        if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
-            _tg_ui_quiet_sqlite "
-                UPDATE focus_sessions
-                SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-                    actual_seconds = ${_FOCUS_ELAPSED_SEC},
-                    status = $(tg_sqlite_quote "$final_status")
-                WHERE id = ${_FOCUS_DB_ID};
-            " >/dev/null || true
-        else
-            _tg_ui_quiet_psql \
-                -v session_id="$_FOCUS_DB_ID" \
-                -v actual_sec="$_FOCUS_ELAPSED_SEC" \
-                -v final_status="$final_status" \
-                -f - >/dev/null <<'SQL' || true
-UPDATE focus_sessions
-SET ended_at = NOW(),
-    actual_seconds = :'actual_sec'::INTEGER,
-    status = :'final_status'
-WHERE id = :'session_id'::BIGINT;
-SQL
-        fi
-    fi
-    _FOCUS_DB_ID=""
+# Strip the "[timestamp] [LEVEL] " prefix from a captured log line.
+_tg_ui_clean_err() {
+    local msg="$1"
+    msg="${msg##*$'\n'}"
+    msg="${msg##*\] }"
+    printf '%s' "$msg"
 }
 
 _tg_ui_focus_tick() {
-    if [[ "$_FOCUS_STATE" != "running" ]]; then
-        return 0
+    if tg_focus_autocomplete 2>/dev/null; then
+        _UI_STATUS_MSG="Focus session complete: $(tg_format_duration "$_FS_LAST_ELAPSED") focused. Take a ${TG_BREAK_MINUTES:-10}-minute break."
+        _tg_ui_cache_clear
+        printf '\a'
     fi
-    local now_epoch delta
-    printf -v now_epoch '%(%s)T' -1
-    delta=$(( now_epoch - _FOCUS_LAST_EPOCH ))
-    (( delta <= 0 )) && return 0
-
-    _FOCUS_LAST_EPOCH="$now_epoch"
-    _FOCUS_ELAPSED_SEC=$(( _FOCUS_ELAPSED_SEC + delta ))
-    _FOCUS_REMAINING_SEC=$(( _FOCUS_REMAINING_SEC - delta ))
-
-    if (( _FOCUS_REMAINING_SEC <= 0 )); then
-        _FOCUS_REMAINING_SEC=0
-        _FOCUS_STATE="idle"
-        _tg_ui_focus_finish_db "completed"
-        _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-        _FOCUS_ELAPSED_SEC=0
-        if [[ "${TG_NOTIFICATION_ENABLED:-true}" == "true" ]] && command -v notify-send >/dev/null 2>&1; then
-            notify-send "Terminal Guardian" "Focus session completed (${_FOCUS_PLANNED_MIN}m)!" 2>/dev/null || true
-        fi
-        _UI_STATUS_MSG="Focus session completed!"
-    fi
+    _tg_ui_focus_sync
 }
 
 _tg_ui_focus_start_or_toggle() {
-    local now_epoch
-    printf -v now_epoch '%(%s)T' -1
+    _tg_ui_focus_sync
+    local err=""
 
     case "$_FOCUS_STATE" in
         idle)
@@ -643,59 +631,40 @@ _tg_ui_focus_start_or_toggle() {
                 _FOCUS_TASK_ID="$_UI_TOP_TASK_ID"
                 _FOCUS_TASK_TITLE="$_UI_TOP_TASK_TITLE"
             fi
-            _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-            _FOCUS_ELAPSED_SEC=0
-            _FOCUS_LAST_EPOCH="$now_epoch"
-            _FOCUS_STATE="running"
-            _FOCUS_DB_ID=""
-            if [[ "$_DB_ONLINE" == "true" ]]; then
-                if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
-                    _FOCUS_DB_ID="$(
-                        _tg_ui_quiet_sqlite "
-                            INSERT INTO focus_sessions (task_id, planned_minutes, status)
-                            VALUES (${_FOCUS_TASK_ID:-NULL}, ${_FOCUS_PLANNED_MIN}, 'running');
-                            SELECT last_insert_rowid();
-                        " -noheader || true
-                    )"
-                else
-                    _FOCUS_DB_ID="$(
-                        _tg_ui_quiet_psql -t -A \
-                            -v task_id="$_FOCUS_TASK_ID" \
-                            -v mins="$_FOCUS_PLANNED_MIN" \
-                            -f - <<'SQL' || true
-INSERT INTO focus_sessions (task_id, planned_minutes, status)
-VALUES (NULLIF(:'task_id', '')::BIGINT, :'mins'::INTEGER, 'running')
-RETURNING id;
-SQL
-                    )"
-                fi
-                _FOCUS_DB_ID="${_FOCUS_DB_ID//[[:space:]]/}"
+            if err="$(tg_focus_begin "$_FOCUS_TASK_ID" "$_FOCUS_PLANNED_MIN" 2>&1 >/dev/null)"; then
+                _UI_STATUS_MSG="Focus timer started (${_FOCUS_PLANNED_MIN}m${_FOCUS_TASK_TITLE:+ on $_FOCUS_TASK_TITLE})."
+            else
+                _UI_STATUS_MSG="Could not start focus: $(_tg_ui_clean_err "$err")"
             fi
-            _UI_STATUS_MSG="Focus timer started (${_FOCUS_PLANNED_MIN}m)."
             ;;
         running)
-            _FOCUS_STATE="paused"
+            tg_focus_pause >/dev/null 2>&1 || true
             _UI_STATUS_MSG="Focus timer paused at $(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")."
             ;;
         paused)
-            _FOCUS_LAST_EPOCH="$now_epoch"
-            _FOCUS_STATE="running"
+            tg_focus_resume >/dev/null 2>&1 || true
             _UI_STATUS_MSG="Focus timer resumed."
             ;;
     esac
+    _tg_ui_focus_sync
+    _tg_ui_cache_clear
 }
 
 _tg_ui_focus_stop() {
+    _tg_ui_focus_sync
     if [[ "$_FOCUS_STATE" == "idle" ]]; then
         _UI_STATUS_MSG="No focus session running."
         return 0
     fi
-    _tg_ui_focus_finish_db "interrupted"
-    local mins_done=$(( _FOCUS_ELAPSED_SEC / 60 ))
-    _FOCUS_STATE="idle"
-    _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-    _FOCUS_ELAPSED_SEC=0
-    _UI_STATUS_MSG="Stopped focus session (${mins_done}m logged)."
+    local final_status="interrupted"
+    (( _FOCUS_REMAINING_SEC <= 0 )) && final_status="completed"
+    if tg_focus_end "$final_status" >/dev/null 2>&1; then
+        _UI_STATUS_MSG="Stopped focus session ($(tg_format_duration "$_FS_LAST_ELAPSED") logged as ${final_status})."
+    else
+        _UI_STATUS_MSG="Failed to save focus session; run 'tg focus stop' from a shell."
+    fi
+    _tg_ui_focus_sync
+    _tg_ui_cache_clear
 }
 
 # ---------------------------------------------------------------------------
@@ -791,7 +760,7 @@ _tg_ui_build_tasks_panel() {
     (( list_slots < 3 )) && list_slots=3
 
     if [[ "$_DB_ONLINE" != "true" ]]; then
-        out_lines+=("${_UI_YELLOW}$(_tg_ui_truncate "PostgreSQL offline (${TG_DB_HOST}:${TG_DB_PORT}/${TG_DB_NAME})" "$pw")${_UI_RST}")
+        out_lines+=("${_UI_YELLOW}$(_tg_ui_truncate "Database unavailable (${TG_DB_BACKEND:-auto} mode)" "$pw")${_UI_RST}")
         out_lines+=("${_UI_DIM}$(_tg_ui_truncate "Check .env or run: tg db check" "$pw")${_UI_RST}")
         while (( ${#out_lines[@]} < max_rows - 1 )); do
             out_lines+=("")
@@ -812,10 +781,14 @@ _tg_ui_build_tasks_panel() {
         out_lines+=("${_UI_DIM}$(_tg_ui_truncate "No tasks yet — list is clear." "$pw")${_UI_RST}")
         out_lines+=("${_UI_DIM}$(_tg_ui_truncate "Press [a] to add your first task." "$pw")${_UI_RST}")
     else
-        local idx=0 row id title priority status due_label _cat check_box styled_title badge due_col row_prefix pad_gap
+        local idx=0 shown=0 row id title priority status due_label _cat check_box styled_title badge due_col row_prefix pad_gap
+        local offset=0
+        (( selected_idx >= list_slots )) && offset=$(( selected_idx - list_slots + 1 ))
         pad_gap="$(printf '%*s' "$gap_w" "")"
         for row in "${_UI_TASK_ROWS[@]}"; do
-            (( idx >= list_slots )) && break
+            if (( idx < offset )); then idx=$(( idx + 1 )); continue; fi
+            (( shown >= list_slots )) && break
+            shown=$(( shown + 1 ))
             IFS=$'\x1f' read -r id title priority status due_label _cat <<< "$row"
             title="$(_tg_ui_truncate "$title" "$title_max")"
             badge="$(_tg_ui_format_priority_badge "$priority")"
@@ -835,7 +808,12 @@ _tg_ui_build_tasks_panel() {
                 row_prefix=" "
             fi
 
-            out_lines+=("${row_prefix}${check_box} ${styled_title}${pad_gap}${badge}${pad_gap}${_UI_DIM}${due_col}${_UI_RST}")
+            if [[ "$due_label" == "Overdue" && "$status" != "completed" ]]; then
+                due_col="${_UI_RED}${due_col}"
+            else
+                due_col="${_UI_DIM}${due_col}"
+            fi
+            out_lines+=("${row_prefix}${check_box} ${styled_title}${pad_gap}${badge}${pad_gap}${due_col}${_UI_RST}")
             idx=$(( idx + 1 ))
         done
     fi
@@ -844,7 +822,7 @@ _tg_ui_build_tasks_panel() {
         out_lines+=("")
     done
 
-    local task_hint="+ [a] Add  [e] Edit  [x] Done  [d] Del  [j/k]"
+    local task_hint="+ [a] Add  [e] Edit  [x] Done  [i] Start  [d] Del  [j/k]"
     (( pw < 44 )) && task_hint="+ [a] Add  [x] Done  [j/k]"
     out_lines+=("${_UI_DIM}$(_tg_ui_truncate "$task_hint" "$pw")${_UI_RST}")
 }
@@ -900,7 +878,8 @@ _tg_ui_build_focus_panel() {
 
     local timer_text
     timer_text="$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")"
-    local target_name="${_FOCUS_TASK_TITLE:-$_UI_TOP_TASK_TITLE}"
+    local target_name
+    target_name="$(_tg_ui_focus_target_title)"
     local focus_target
     focus_target="$(_tg_ui_truncate "Focus on: ${target_name}" "$((pw - 2))")"
 
@@ -916,7 +895,7 @@ _tg_ui_build_focus_panel() {
             ;;
         *)
             state_badge="${_UI_DIM}○ READY${_UI_RST}"
-            btn_label="[ ▶ Start Focus (Space / f) ]"
+            btn_label="[ ▶ Start ${_FOCUS_PLANNED_MIN}m Focus (Space) ]"
             ;;
     esac
 
@@ -937,7 +916,7 @@ _tg_ui_build_ai_panel() {
     out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
     out_lines+=("${_UI_GREEN_SOFT}$(_tg_ui_truncate "> How can I help you today?" "$pw")${_UI_RST}")
     out_lines+=("${_UI_DIM}$(_tg_ui_truncate "  Host: ${TG_OLLAMA_HOST:-http://127.0.0.1:11434}" "$pw")${_UI_RST}")
-    out_lines+=("${_UI_DIM}$(_tg_ui_truncate "  Press [5] for AI screen or ':' command mode" "$pw")${_UI_RST}")
+    out_lines+=("${_UI_DIM}$(_tg_ui_truncate "  [5] AI screen: [p] ask, [P] plan my day" "$pw")${_UI_RST}")
 }
 
 _tg_ui_build_activity_panel() {
@@ -953,7 +932,7 @@ _tg_ui_build_activity_panel() {
     (( feed_slots < 2 )) && feed_slots=2
 
     if [[ "$_DB_ONLINE" != "true" ]]; then
-        out_lines+=("${_UI_DIM}  Connect PostgreSQL to see task, focus, and alert activity.${_UI_RST}")
+        out_lines+=("${_UI_DIM}  Database unavailable; run 'tg db check' to see task, focus, and alert activity.${_UI_RST}")
     elif (( ${#_UI_ACTIVITY_ROWS[@]} == 0 )); then
         out_lines+=("${_UI_DIM}  No activity recorded yet. Press [a] to add a task.${_UI_RST}")
     else
@@ -981,6 +960,119 @@ _tg_ui_build_activity_panel() {
 # Workable sub-screens ([2]..[6], [A], [?])
 # ---------------------------------------------------------------------------
 
+# Data providers for sub-screens (called through _tg_ui_cached).
+_tg_ui_q_focus_history() {
+    if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
+        _tg_ui_quiet_sqlite "
+            SELECT
+                f.id,
+                COALESCE(SUBSTR(t.title, 1, 32), '(no task)') AS task,
+                CAST(f.planned_minutes AS TEXT) || 'm' AS plan,
+                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-') AS actual,
+                f.status,
+                strftime('%Y-%m-%d %H:%M', f.started_at, 'localtime') AS started
+            FROM focus_sessions f
+            LEFT JOIN tasks t ON t.id = f.task_id
+            ORDER BY datetime(f.started_at) DESC
+            LIMIT 8;
+        " -header -column
+    else
+        _tg_ui_quiet_psql -P "null=-" -f - <<'SQL'
+SELECT
+    f.id,
+    COALESCE(LEFT(t.title, 32), '(no task)') AS task,
+    f.planned_minutes || 'm' AS plan,
+    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-') AS actual,
+    f.status,
+    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI') AS started
+FROM focus_sessions f
+LEFT JOIN tasks t ON t.id = f.task_id
+ORDER BY f.started_at DESC
+LIMIT 8;
+SQL
+    fi
+}
+
+_tg_ui_q_reports() {
+    if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
+        _tg_ui_quiet_sqlite "
+            SELECT
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status IN ('pending','in_progress') AND deadline IS NOT NULL AND datetime(deadline) < datetime('now') THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'completed' AND datetime(completed_at) >= datetime('now', '-7 days') THEN 1 ELSE 0 END), 0),
+                COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE date(started_at, 'localtime') = date('now', 'localtime')), 0),
+                COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE datetime(started_at) >= datetime('now', '-7 days')), 0),
+                COALESCE((SELECT COUNT(*) FROM alert_events WHERE acknowledged_at IS NULL), 0),
+                COALESCE((SELECT COUNT(*) FROM reminders WHERE is_sent = 0), 0)
+            FROM tasks;
+        " -noheader -separator $'\x1f'
+    else
+        _tg_ui_quiet_psql -t -A -F $'\x1f' -f - <<'SQL'
+SELECT
+    COUNT(*) FILTER (WHERE status = 'pending'),
+    COUNT(*) FILTER (WHERE status = 'in_progress'),
+    COUNT(*) FILTER (WHERE status = 'completed'),
+    COUNT(*) FILTER (WHERE status IN ('pending','in_progress') AND deadline IS NOT NULL AND deadline < NOW()),
+    COUNT(*) FILTER (WHERE status = 'completed' AND completed_at >= NOW() - INTERVAL '7 days'),
+    COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at::date = CURRENT_DATE), 0),
+    COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at >= NOW() - INTERVAL '7 days'), 0),
+    (SELECT COUNT(*) FROM alert_events WHERE acknowledged_at IS NULL),
+    (SELECT COUNT(*) FROM reminders WHERE NOT is_sent)
+FROM tasks;
+SQL
+    fi
+}
+
+_tg_ui_q_alerts() {
+    if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
+        _tg_ui_quiet_sqlite "
+            SELECT id, severity, SUBSTR(message, 1, 56) AS message,
+                   strftime('%m-%d %H:%M', created_at, 'localtime') AS created,
+                   CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+            FROM alert_events
+            ORDER BY datetime(created_at) DESC
+            LIMIT 6;
+        " -header -column
+    else
+        _tg_ui_quiet_psql -f - <<'SQL'
+SELECT id, severity, LEFT(message, 56) AS message,
+       TO_CHAR(created_at, 'MM-DD HH24:MI') AS created,
+       CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+FROM alert_events
+ORDER BY created_at DESC
+LIMIT 6;
+SQL
+    fi
+}
+
+_tg_ui_q_ollama() {
+    local url="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
+    url="${url%/}"
+    if command -v curl >/dev/null 2>&1 && curl -sf --max-time 1 "${url}/api/tags" >/dev/null 2>&1; then
+        local models=""
+        command -v jq >/dev/null 2>&1 && models="$(curl -sf --max-time 1 "${url}/api/tags" | jq -r '.models[].name' 2>/dev/null | tr '\n' ' ')"
+        printf 'Online\x1f%s' "$models"
+    else
+        printf "Offline (start 'ollama serve' locally to enable)\x1f"
+    fi
+}
+
+_tg_ui_q_processes() {
+    ps -eo pid,user:10,comm:20,%cpu,%mem,etime --sort=-%cpu 2>/dev/null | head -n "$1"
+}
+
+_tg_ui_subscreen_footer() {
+    local mw="$1" body_rows="$2" hint="$3"
+    local -n _out=$4
+    while (( ${#_out[@]} < body_rows - 2 )); do
+        _out+=("")
+    done
+    _out+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+    _out+=("${_UI_DIM}$(_tg_ui_truncate "$hint" "$mw")${_UI_RST}")
+}
+
 _tg_ui_render_subscreen() {
     local view="$1"
     local mw="$2"
@@ -1005,102 +1097,77 @@ _tg_ui_render_subscreen() {
             elif (( ${#_UI_TASK_ROWS[@]} == 0 )); then
                 out_lines+=("${_UI_DIM}No matching tasks. Press [a] to add or [v] to toggle all/active.${_UI_RST}")
             else
-                local id_w=4 cat_w=12 prio_w=6 stat_w=11 due_w=9
-                local title_w=$(( mw - id_w - cat_w - prio_w - stat_w - due_w - 10 ))
+                local id_w=4 cat_w=12 prio_w=8 stat_w=11 due_w=8
+                local title_w=$(( mw - id_w - cat_w - prio_w - stat_w - due_w - 8 ))
                 (( title_w < 12 )) && title_w=12
 
                 out_lines+=("${_UI_BOLD}  $(printf "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s %-${due_w}s" \
-                    "ID" "TITLE" "CATEGORY" "PRIO" "STATUS" "DUE")${_UI_RST}")
+                    "ID" "TITLE" "CATEGORY" "PRIORITY" "STATUS" "DUE")${_UI_RST}")
 
                 local max_list=$(( body_rows - 5 ))
                 (( max_list < 3 )) && max_list=3
-                local idx=0 row id title priority status due_label cat_name prefix line_body
+                # Scroll so the selected row stays visible.
+                local offset=0
+                (( selected_idx >= max_list )) && offset=$(( selected_idx - max_list + 1 ))
+                local idx=0 shown=0 row id title priority status due_label cat_name prefix line_body due_col
                 for row in "${_UI_TASK_ROWS[@]}"; do
-                    (( idx >= max_list )) && break
+                    if (( idx < offset )); then idx=$(( idx + 1 )); continue; fi
+                    (( shown >= max_list )) && break
                     IFS=$'\x1f' read -r id title priority status due_label cat_name <<< "$row"
                     title="$(_tg_ui_truncate "$title" "$title_w")"
                     cat_name="$(_tg_ui_truncate "$cat_name" "$cat_w")"
-                    due_label="$(_tg_ui_truncate "$due_label" "$due_w")"
+                    due_col="$(printf "%-${due_w}s" "$(_tg_ui_truncate "$due_label" "$due_w")")"
+                    [[ "$due_label" == "Overdue" ]] && due_col="${_UI_RED}${due_col}${_UI_RST}"
                     if (( idx == selected_idx )); then
                         prefix="${_UI_GREEN}▸ ${_UI_RST}"
                     else
                         prefix="  "
                     fi
-                    line_body="$(printf "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s %-${due_w}s" \
-                        "$id" "$title" "$cat_name" "$priority" "$status" "$due_label")"
-                    if [[ "$status" == "completed" ]]; then
-                        out_lines+=("${prefix}${_UI_DIM}${line_body}${_UI_RST}")
+                    line_body="$(printf "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s " \
+                        "$id" "$title" "$cat_name" "$priority" "$status")${due_col}"
+                    if [[ "$status" == "completed" || "$status" == "cancelled" ]]; then
+                        out_lines+=("${prefix}${_UI_DIM}$(_tg_ui_strip_ansi "$line_body")${_UI_RST}")
+                    elif (( idx == selected_idx )); then
+                        out_lines+=("${prefix}${_UI_SEL_BG}${line_body}${_UI_RST}")
                     else
                         out_lines+=("${prefix}${line_body}")
                     fi
-                    idx=$(( idx + 1 ))
+                    idx=$(( idx + 1 )); shown=$(( shown + 1 ))
                 done
             fi
-
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[j/k] Select  [x] Complete/Reopen  [a] Add  [e] Edit  [d] Delete  [v] All/Active  [/] Search  [1] Back${_UI_RST}")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" \
+                "[j/k] Move  [g/G] Top/Bottom  [x] Done/Reopen  [i] Start  [a] Add  [e] Edit  [d] Delete  [v] All/Active  [/] Search  [q] Back" out_lines
             ;;
         3)
+            local state_label="${_FOCUS_STATE^^}" state_col="$_UI_DIM"
+            [[ "$_FOCUS_STATE" == "running" ]] && state_col="$_UI_GREEN"
+            [[ "$_FOCUS_STATE" == "paused" ]] && state_col="$_UI_YELLOW"
             out_lines+=("${_UI_CYAN}Focus Mode${_UI_RST}")
             out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("  State           : ${_UI_WHITE}${_FOCUS_STATE^^}${_UI_RST}")
-            out_lines+=("  Timer           : ${_UI_BOLD}${_UI_GREEN}$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")${_UI_RST} (planned: ${_FOCUS_PLANNED_MIN} min)")
-            out_lines+=("  Target Task     : ${_UI_WHITE}$(_tg_ui_truncate "${_FOCUS_TASK_TITLE:-$_UI_TOP_TASK_TITLE}" "$((mw - 20))")${_UI_RST}")
+            out_lines+=("  State           : ${state_col}${state_label}${_UI_RST}")
+            local pct=0
+            (( _FOCUS_SESSION_MIN > 0 )) && pct=$(( 100 * _FOCUS_ELAPSED_SEC / (_FOCUS_SESSION_MIN * 60) ))
+            out_lines+=("  Timer           : ${_UI_BOLD}${_UI_GREEN}$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")${_UI_RST}  $(_tg_ui_bar "$pct" 24)")
+            out_lines+=("  Length          : session ${_FOCUS_SESSION_MIN} min, next ${_FOCUS_PLANNED_MIN} min (break ${TG_BREAK_MINUTES:-10} min)")
+            out_lines+=("  Target Task     : ${_UI_WHITE}$(_tg_ui_truncate "$(_tg_ui_focus_target_title)" "$((mw - 20))")${_UI_RST}")
+            out_lines+=("  ${_UI_DIM}Sessions keep running after you quit; manage them with 'tg focus status|stop'.${_UI_RST}")
             out_lines+=("")
             out_lines+=("${_UI_CYAN}Recent Focus Sessions:${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
-                local fs_out fline
-                if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
-                    fs_out="$(
-                        _tg_ui_quiet_sqlite "
-                            SELECT
-                                f.id,
-                                COALESCE(SUBSTR(t.title, 1, 32), '(no task)') AS task,
-                                CAST(f.planned_minutes AS TEXT) || 'm' AS plan,
-                                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-') AS actual,
-                                f.status,
-                                SUBSTR(REPLACE(f.started_at, 'T', ' '), 1, 16) AS started
-                            FROM focus_sessions f
-                            LEFT JOIN tasks t ON t.id = f.task_id
-                            ORDER BY f.started_at DESC
-                            LIMIT 8;
-                        " -header -column || true
-                    )"
-                else
-                    fs_out="$(
-                        _tg_ui_quiet_psql -P "null=-" -f - <<'SQL'
-SELECT
-    f.id,
-    COALESCE(LEFT(t.title, 32), '(no task)') AS task,
-    f.planned_minutes || 'm' AS plan,
-    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-') AS actual,
-    f.status,
-    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI') AS started
-FROM focus_sessions f
-LEFT JOIN tasks t ON t.id = f.task_id
-ORDER BY f.started_at DESC
-LIMIT 8;
-SQL
-                    )" || true
-                fi
-                if [[ -n "$fs_out" ]]; then
+                _tg_ui_cached "focus_hist" 5 _tg_ui_q_focus_history
+                if [[ -n "$_UI_CACHE_OUT" ]]; then
+                    local fline
                     while IFS= read -r fline; do
                         out_lines+=("  $(_tg_ui_truncate "$fline" "$((mw - 2))")")
-                    done <<< "$fs_out"
+                    done <<< "$_UI_CACHE_OUT"
                 else
                     out_lines+=("  ${_UI_DIM}No focus sessions recorded yet.${_UI_RST}")
                 fi
             else
                 out_lines+=("  ${_UI_YELLOW}Database offline.${_UI_RST}")
             fi
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[Space/s] Start/Pause/Resume  [S] Stop & Save  [+/-] +/-5 min  [t] Pick task  [1] Back${_UI_RST}")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" \
+                "[Space] Start/Pause/Resume  [S] Stop & save  [+/-] Length ±5 min  [t] Pick task  [q] Back" out_lines
             ;;
         4)
             out_lines+=("${_UI_CYAN}Linux System Monitor${_UI_RST} ${_UI_DIM}(live 1s refresh)${_UI_RST}")
@@ -1114,48 +1181,39 @@ SQL
             out_lines+=("${_UI_WHITE}Top Processes (by CPU):${_UI_RST}")
             local ps_limit=$(( body_rows - 12 ))
             (( ps_limit < 4 )) && ps_limit=4
-            local ps_out pline
-            ps_out="$(ps -eo pid,user,comm,%cpu,%mem,etime --sort=-%cpu 2>/dev/null | head -n "$ps_limit")" || true
+            _tg_ui_cached "ps" 2 _tg_ui_q_processes "$ps_limit"
+            local pline
             while IFS= read -r pline; do
                 out_lines+=("  $(_tg_ui_truncate "$pline" "$((mw - 2))")")
-            done <<< "$ps_out"
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[r] Refresh now  [1] Dashboard  [Q] Quit${_UI_RST}")
+            done <<< "$_UI_CACHE_OUT"
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "[r] Refresh now  [q] Back  [Q] Quit" out_lines
             ;;
         5)
             out_lines+=("${_UI_CYAN}Local AI Assistant (Ollama)${_UI_RST}")
             out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            local ollama_url="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
-            local ollama_status="Offline (start 'ollama serve' locally to enable)"
-            local models_list=""
-            if command -v curl >/dev/null 2>&1 && curl -sf --max-time 1 "${ollama_url}/api/tags" >/dev/null 2>&1; then
-                ollama_status="Online"
-                if command -v jq >/dev/null 2>&1; then
-                    models_list="$(curl -sf --max-time 1 "${ollama_url}/api/tags" | jq -r '.models[].name' 2>/dev/null | tr '\n' ' ')"
-                fi
-            fi
-            out_lines+=("  Endpoint : ${ollama_url}")
-            out_lines+=("  Status   : ${ollama_status}")
-            out_lines+=("  Config   : ${TG_OLLAMA_MODEL:-unset}")
-            [[ -n "$models_list" ]] && out_lines+=("  Models   : $(_tg_ui_truncate "$models_list" "$((mw - 13))")")
+            _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
+            local ollama_status models_list
+            IFS=$'\x1f' read -r ollama_status models_list <<< "$_UI_CACHE_OUT"
+            out_lines+=("  Endpoint : ${TG_OLLAMA_HOST:-http://127.0.0.1:11434}")
+            out_lines+=("  Status   : ${ollama_status:-unknown}")
+            out_lines+=("  Model    : ${TG_OLLAMA_MODEL:-auto (first installed)}")
+            [[ -n "$models_list" ]] && out_lines+=("  Installed: $(_tg_ui_truncate "$models_list" "$((mw - 13))")")
             out_lines+=("")
             if [[ -n "${_UI_AI_LAST_REPLY:-}" ]]; then
                 out_lines+=("${_UI_GREEN}Last AI Response:${_UI_RST}")
-                local rline
+                local rline wrapped
+                wrapped="$(printf '%s\n' "$_UI_AI_LAST_REPLY" | fold -s -w "$(( mw - 4 ))")"
+                local max_reply=$(( body_rows - ${#out_lines[@]} - 3 ))
+                local n=0
                 while IFS= read -r rline; do
-                    out_lines+=("  $(_tg_ui_truncate "$rline" "$((mw - 2))")")
-                done <<< "$_UI_AI_LAST_REPLY"
+                    (( n >= max_reply )) && break
+                    out_lines+=("  ${rline}")
+                    n=$(( n + 1 ))
+                done <<< "$wrapped"
             else
-                out_lines+=("${_UI_DIM}  Press [p] to ask your local Ollama model a question (read-only, no shell execution).${_UI_RST}")
+                out_lines+=("${_UI_DIM}  [p] ask anything, [P] plan my day from my tasks. Answers stay local and are never executed.${_UI_RST}")
             fi
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[p] Prompt local AI  [1] Dashboard  [Q] Quit${_UI_RST}")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "[p] Ask local AI  [P] Plan my day  [c] Clear  [q] Back" out_lines
             ;;
         6)
             out_lines+=("${_UI_GREEN}Productivity & System Reports${_UI_RST}")
@@ -1163,51 +1221,24 @@ SQL
             if [[ "$_DB_ONLINE" != "true" ]]; then
                 out_lines+=("${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
             else
-                local rep_raw
-                if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
-                    rep_raw="$(
-                        _tg_ui_quiet_sqlite "
-                            SELECT
-                                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
-                                COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0),
-                                COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0),
-                                COALESCE(SUM(CASE WHEN status IN ('pending','in_progress') AND deadline IS NOT NULL AND datetime(deadline) < datetime('now') THEN 1 ELSE 0 END), 0),
-                                COALESCE(SUM(CASE WHEN status = 'completed' AND datetime(completed_at) >= datetime('now', '-7 days') THEN 1 ELSE 0 END), 0),
-                                COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE date(started_at) = date('now', 'localtime')), 0),
-                                COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE datetime(started_at) >= datetime('now', '-7 days')), 0)
-                            FROM tasks;
-                        " -noheader -separator $'\x1f' || true
-                    )"
-                else
-                    rep_raw="$(
-                        _tg_ui_quiet_psql -t -A -F $'\x1f' -f - <<'SQL'
-SELECT
-    COUNT(*) FILTER (WHERE status = 'pending'),
-    COUNT(*) FILTER (WHERE status = 'in_progress'),
-    COUNT(*) FILTER (WHERE status = 'completed'),
-    COUNT(*) FILTER (WHERE status IN ('pending','in_progress') AND deadline IS NOT NULL AND deadline < NOW()),
-    COUNT(*) FILTER (WHERE status = 'completed' AND completed_at >= NOW() - INTERVAL '7 days'),
-    COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at::date = CURRENT_DATE), 0),
-    COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at >= NOW() - INTERVAL '7 days'), 0)
-FROM tasks;
-SQL
-                    )" || true
-                fi
-                local r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week
-                IFS=$'\x1f' read -r r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week <<< "${rep_raw:-0|0|0|0|0|0|0}"
+                _tg_ui_cached "reports" 10 _tg_ui_q_reports
+                local r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem
+                IFS=$'\x1f' read -r r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem <<< "$_UI_CACHE_OUT"
+                local goal=$(( ${TG_FOCUS_MINUTES:-50} * 4 ))
+                local goal_pct=$(( ${r_f_today:-0} * 100 / goal ))
                 out_lines+=("  Pending tasks           : ${r_pend:-0}")
                 out_lines+=("  In-progress tasks       : ${r_prog:-0}")
                 out_lines+=("  Completed (all time)    : ${r_done:-0}")
                 out_lines+=("  Completed (last 7 days) : ${r_wk_done:-0}")
                 out_lines+=("  Overdue active tasks    : ${r_over:-0}")
-                out_lines+=("  Focus minutes (today)   : ${r_f_today:-0} min")
+                out_lines+=("  Focus minutes (today)   : ${r_f_today:-0} min  $(_tg_ui_bar "$goal_pct" 20) goal ${goal}m")
                 out_lines+=("  Focus minutes (7 days)  : ${r_f_week:-0} min")
-            fi
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
+                out_lines+=("  Unacknowledged alerts   : ${r_unack:-0}")
+                out_lines+=("  Pending reminders       : ${r_rem:-0}")
                 out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[r] Refresh  [1] Dashboard  [Q] Quit${_UI_RST}")
+                out_lines+=("${_UI_DIM}  Full reports: tg report daily | tg report weekly${_UI_RST}")
+            fi
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "[r] Refresh  [q] Back  [Q] Quit" out_lines
             ;;
         A)
             out_lines+=("${_UI_YELLOW}Alerts & Threshold Evaluation${_UI_RST}")
@@ -1225,55 +1256,38 @@ SQL
             out_lines+=("")
             out_lines+=("${_UI_CYAN}Recent Alert Events:${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
-                local al_out al_line
-                if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
-                    al_out="$(
-                        _tg_ui_quiet_sqlite "
-                            SELECT id, alert_type, severity, SUBSTR(message, 1, 48) AS message,
-                                   SUBSTR(REPLACE(created_at, 'T', ' '), 1, 16) AS created
-                            FROM alert_events
-                            ORDER BY created_at DESC
-                            LIMIT 6;
-                        " -header -column || true
-                    )"
+                _tg_ui_cached "alerts" 5 _tg_ui_q_alerts
+                if [[ -n "$_UI_CACHE_OUT" ]]; then
+                    local al_line
+                    while IFS= read -r al_line; do
+                        out_lines+=("  $(_tg_ui_truncate "$al_line" "$((mw - 2))")")
+                    done <<< "$_UI_CACHE_OUT"
                 else
-                    al_out="$(
-                        _tg_ui_quiet_psql -f - <<'SQL'
-SELECT id, alert_type, severity, LEFT(message, 48) AS message,
-       TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created
-FROM alert_events
-ORDER BY created_at DESC
-LIMIT 6;
-SQL
-                    )" || true
+                    out_lines+=("  ${_UI_DIM}No alerts recorded. Run 'tg alerts check' or 'tg alerts enable'.${_UI_RST}")
                 fi
-                while IFS= read -r al_line; do
-                    out_lines+=("  $(_tg_ui_truncate "$al_line" "$((mw - 2))")")
-                done <<< "$al_out"
             fi
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}[r] Refresh  [1] Dashboard  [Q] Quit${_UI_RST}")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "[c] Run check now  [k] Acknowledge all  [r] Refresh  [q] Back" out_lines
             ;;
         *)
             out_lines+=("${_UI_CYAN}Keyboard Shortcuts & Command Mode${_UI_RST}")
             out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            out_lines+=("  ${_UI_BOLD}Navigation${_UI_RST}")
             out_lines+=("  [1]..[6], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Alerts)")
-            out_lines+=("  [j] / [k]       Move task selection down / up (or Up / Down arrows)")
-            out_lines+=("  [x] / [Enter]   Complete or reopen the selected task")
-            out_lines+=("  [a] / [e] / [d] Add, edit, or delete (with confirmation) a task")
-            out_lines+=("  [Space] / [f]   Start / pause / resume live Focus Timer")
-            out_lines+=("  [S]             Stop & save active Focus Session to PostgreSQL")
-            out_lines+=("  [:]             Open Command Mode (:task add ..., :focus start 25, :q)")
-            out_lines+=("  [r]             Force refresh tasks and system metrics")
-            out_lines+=("  [q] / [Ctrl+C]  Quit Terminal Guardian cleanly")
-            while (( ${#out_lines[@]} < body_rows - 2 )); do
-                out_lines+=("")
-            done
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-            out_lines+=("${_UI_DIM}Press [Esc] or [1] to return to Dashboard.${_UI_RST}")
+            out_lines+=("  [Tab]           Cycle screens        [q] / [Esc]  Back to Dashboard (quit from Dashboard)")
+            out_lines+=("  [j]/[k], ↓/↑    Move selection       [g] / [G]    First / last task")
+            out_lines+=("  ${_UI_BOLD}Tasks${_UI_RST}")
+            out_lines+=("  [x] / [Enter]   Complete or reopen   [i]          Mark in progress")
+            out_lines+=("  [a] [e] [d]     Add, edit, delete (asks for confirmation)")
+            out_lines+=("  [v] / [/]       All vs active tasks / search (Tasks screen)")
+            out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
+            out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
+            out_lines+=("  [+] / [-]       Change next session length   [t] Choose task (Focus screen)")
+            out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
+            out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
+            out_lines+=("  :tasks :focus :system :ai :reports :alerts :help :refresh :q")
+            out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
+            out_lines+=("  [r] Refresh   [Q] / [Ctrl+C] Quit (a running focus session keeps going in the background)")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "Press [Esc] or [q] to return to the Dashboard." out_lines
             ;;
     esac
 }
@@ -1378,7 +1392,7 @@ _tg_ui_render_screen() {
     printf '%s├%s┴%s┤%s\033[K\n' \
         "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((sw + 2))")" "$(_tg_ui_repeat_char "─" "$((mw + 2))")" "$_UI_RST"
 
-    local footer_left="${_UI_DIM}[1] Dashboard  [2] Tasks  [3] Focus  [4] System  [5] AI  [6] Reports  [A] Alerts  [:] Cmd  [?] Help  [Q] Quit${_UI_RST}"
+    local footer_left="${_UI_DIM}[1] Dashboard  [2] Tasks  [3] Focus  [4] System  [5] AI  [6] Reports  [A] Alerts  [Tab] Next  [:] Cmd  [?] Help  [Q] Quit${_UI_RST}"
     local footer_right="${_UI_GREEN_SOFT}> Terminal Guardian v${TG_VERSION}${_UI_RST}"
     local fp_l fp_r f_gap
     fp_l="$(_tg_ui_strip_ansi "$footer_left")"
@@ -1401,7 +1415,7 @@ _tg_ui_render_screen() {
         "$_UI_BORDER" "$_UI_RST" "$footer_left" "$f_gap" "" "$footer_right" "$_UI_BORDER" "$_UI_RST"
     printf '%s└%s┘%s\033[K\n' "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((cols - 2))")" "$_UI_RST"
 
-    if [[ "${_DB_ACTIVE_BACKEND:-postgres}" == "sqlite" && "${TG_CONFIG_OVERRIDE_ACTIVE:-false}" != "true" ]]; then
+    if [[ "${_DB_ACTIVE_BACKEND:-postgres}" == "sqlite" ]]; then
         printf 'Config: %s | Database: SQLite (%s)' \
             "$TG_CONFIG_FILE" "$(tg_sqlite_path)"
     else
@@ -1422,6 +1436,22 @@ _tg_ui_render_screen() {
 # Interactive actions & command mode
 # ---------------------------------------------------------------------------
 
+_UI_STTY_SAVED=""
+
+# Read a line from the user on the status line with echo and cursor restored.
+#   _tg_ui_prompt <var_name> <label>
+_tg_ui_prompt() {
+    local -n _reply=$1
+    local label="$2"
+    _reply=""
+    tput cnorm 2>/dev/null || true
+    [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
+    printf '\r\033[K'
+    IFS= read -r -e -p "$label" _reply || _reply=""
+    stty -echo 2>/dev/null || true
+    tput civis 2>/dev/null || true
+}
+
 _tg_ui_ensure_task_modules() {
     if declare -F tg_load_module >/dev/null 2>&1; then
         tg_load_module "productivity/categories.sh"
@@ -1429,21 +1459,47 @@ _tg_ui_ensure_task_modules() {
     fi
 }
 
-_tg_ui_toggle_selected_task() {
+# Run a module command, putting its output (or cleaned error) in the status line.
+_tg_ui_run_action() {
+    local out rc=0
+    out="$("$@" 2>&1)" || rc=$?
+    out="${out%%$'\n'*}"
+    if (( rc == 0 )); then
+        _UI_STATUS_MSG="$out"
+    else
+        _UI_STATUS_MSG="Error: $(_tg_ui_clean_err "$out")"
+    fi
+    _tg_ui_cache_clear
+    return "$rc"
+}
+
+_tg_ui_selected_task_field() {
     local idx="$1"
+    local -n _id=$2 _title=$3 _status=$4
     if [[ "$_DB_ONLINE" != "true" ]] || (( idx < 0 || idx >= ${#_UI_TASK_ROWS[@]} )); then
+        _UI_STATUS_MSG="No task selected."
         return 1
     fi
+    local _p _d _c
+    IFS=$'\x1f' read -r _id _title _p _status _d _c <<< "${_UI_TASK_ROWS[idx]}"
+}
 
-    local row id title priority status _due _cat
-    IFS=$'\x1f' read -r id title priority status _due _cat <<< "${_UI_TASK_ROWS[idx]}"
+_tg_ui_toggle_selected_task() {
+    local id title status
+    _tg_ui_selected_task_field "$1" id title status || return 1
     _tg_ui_ensure_task_modules
-
     if [[ "$status" == "completed" ]]; then
-        tg_task_reopen "$id" >/dev/null 2>&1 && _UI_STATUS_MSG="Reopened task #${id}: ${title}"
+        _tg_ui_run_action tg_task_reopen "$id"
     else
-        tg_task_complete "$id" >/dev/null 2>&1 && _UI_STATUS_MSG="Completed task #${id}: ${title}"
+        _tg_ui_run_action tg_task_complete "$id"
     fi
+}
+
+_tg_ui_start_selected_task() {
+    local id title status
+    _tg_ui_selected_task_field "$1" id title status || return 1
+    _tg_ui_ensure_task_modules
+    _tg_ui_run_action tg_task_start "$id"
 }
 
 _tg_ui_quick_add_task() {
@@ -1452,61 +1508,44 @@ _tg_ui_quick_add_task() {
         return 1
     fi
 
-    tput cnorm 2>/dev/null || true
-    printf '\r\033[K'
     local title priority category deadline estimate
-    read -r -p "New task title (blank cancels): " title
+    _tg_ui_prompt title "New task title (blank cancels): "
     if [[ -z "${title//[[:space:]]/}" ]]; then
-        tput civis 2>/dev/null || true
         _UI_STATUS_MSG="Cancelled."
         return 0
     fi
-    printf '\033[K'
-    read -r -p "Priority [low|medium|high|critical] (medium): " priority
-    [[ -z "$priority" ]] && priority="medium"
-    read -r -p "Category (optional): " category
-    read -r -p "Deadline YYYY-MM-DD (optional): " deadline
-    read -r -p "Estimated minutes (optional): " estimate
-    tput civis 2>/dev/null || true
+    _tg_ui_prompt priority "Priority [low|medium|high|critical] (medium): "
+    [[ -z "${priority//[[:space:]]/}" ]] && priority="medium"
+    _tg_ui_prompt category "Category (optional): "
+    _tg_ui_prompt deadline "Deadline (YYYY-MM-DD, 'today 17:00', 'tomorrow', '+2d'; optional): "
+    _tg_ui_prompt estimate "Estimated minutes (optional): "
 
     _tg_ui_ensure_task_modules
-    local -a args=( "$title" --priority "$priority" )
+    local -a args=( "$title" --priority "$(tg_trim "$priority")" )
     [[ -n "${category//[[:space:]]/}" ]] && args+=( --category "$category" )
-    [[ -n "${deadline//[[:space:]]/}" ]] && args+=( --deadline "$deadline" )
-    [[ -n "${estimate//[[:space:]]/}" ]] && args+=( --estimate "$estimate" )
+    [[ -n "${deadline//[[:space:]]/}" ]] && args+=( --deadline "$(tg_trim "$deadline")" )
+    [[ -n "${estimate//[[:space:]]/}" ]] && args+=( --estimate "$(tg_trim "$estimate")" )
 
-    local out
-    if out="$(tg_task_add "${args[@]}" 2>&1)"; then
-        _UI_STATUS_MSG="$out"
-    else
-        _UI_STATUS_MSG="Error: ${out}"
-    fi
+    _tg_ui_run_action tg_task_add "${args[@]}" </dev/null
 }
 
 _tg_ui_edit_selected_task() {
-    local idx="$1"
-    if [[ "$_DB_ONLINE" != "true" ]] || (( idx < 0 || idx >= ${#_UI_TASK_ROWS[@]} )); then
-        _UI_STATUS_MSG="No task selected."
-        return 1
-    fi
+    local id title status
+    _tg_ui_selected_task_field "$1" id title status || return 1
+    local priority
+    IFS=$'\x1f' read -r _ _ priority _ _ _ <<< "${_UI_TASK_ROWS[$1]}"
 
-    local row id title priority status due_label cat_name
-    IFS=$'\x1f' read -r id title priority status due_label cat_name <<< "${_UI_TASK_ROWS[idx]}"
-
-    tput cnorm 2>/dev/null || true
-    printf '\r\033[K'
     local new_title new_prio new_status new_deadline
-    read -r -p "Edit #$id title [${title}] (Enter keeps): " new_title
-    read -r -p "Priority [${priority}] (low|medium|high|critical): " new_prio
-    read -r -p "Status [${status}] (pending|in_progress|completed|cancelled): " new_status
-    read -r -p "Deadline YYYY-MM-DD (blank keeps, 'none' clears): " new_deadline
-    tput civis 2>/dev/null || true
+    _tg_ui_prompt new_title "Edit #$id title [${title}] (Enter keeps): "
+    _tg_ui_prompt new_prio "Priority [${priority}] (low|medium|high|critical): "
+    _tg_ui_prompt new_status "Status [${status}] (pending|in_progress|completed|cancelled): "
+    _tg_ui_prompt new_deadline "Deadline (blank keeps, 'none' clears, e.g. 'tomorrow 17:00'): "
 
     local -a args=( "$id" )
     [[ -n "${new_title//[[:space:]]/}" ]] && args+=( --title "$new_title" )
-    [[ -n "${new_prio//[[:space:]]/}" ]] && args+=( --priority "$new_prio" )
-    [[ -n "${new_status//[[:space:]]/}" ]] && args+=( --status "$new_status" )
-    [[ -n "${new_deadline//[[:space:]]/}" ]] && args+=( --deadline "$new_deadline" )
+    [[ -n "${new_prio//[[:space:]]/}" ]] && args+=( --priority "$(tg_trim "$new_prio")" )
+    [[ -n "${new_status//[[:space:]]/}" ]] && args+=( --status "$(tg_trim "$new_status")" )
+    [[ -n "${new_deadline//[[:space:]]/}" ]] && args+=( --deadline "$(tg_trim "$new_deadline")" )
 
     if (( ${#args[@]} == 1 )); then
         _UI_STATUS_MSG="No changes made."
@@ -1514,75 +1553,77 @@ _tg_ui_edit_selected_task() {
     fi
 
     _tg_ui_ensure_task_modules
-    local out
-    if out="$(tg_task_update "${args[@]}" 2>&1)"; then
-        _UI_STATUS_MSG="$out"
-    else
-        _UI_STATUS_MSG="Error: ${out}"
-    fi
+    _tg_ui_run_action tg_task_update "${args[@]}"
 }
 
 _tg_ui_delete_selected_task() {
-    local idx="$1"
-    if [[ "$_DB_ONLINE" != "true" ]] || (( idx < 0 || idx >= ${#_UI_TASK_ROWS[@]} )); then
-        _UI_STATUS_MSG="No task selected."
-        return 1
-    fi
+    local id title status
+    _tg_ui_selected_task_field "$1" id title status || return 1
 
-    local row id title _p _s _d _c
-    IFS=$'\x1f' read -r id title _p _s _d _c <<< "${_UI_TASK_ROWS[idx]}"
-
-    tput cnorm 2>/dev/null || true
-    printf '\r\033[K'
     local confirm
-    read -r -p "Delete task #$id '$title'? [y/N]: " confirm
-    tput civis 2>/dev/null || true
-
+    _tg_ui_prompt confirm "Delete task #$id '$title'? [y/N]: "
     if [[ ! "$confirm" =~ ^[Yy]([Ee][Ss])?$ ]]; then
         _UI_STATUS_MSG="Delete cancelled."
         return 0
     fi
 
     _tg_ui_ensure_task_modules
-    local out
-    if out="$(tg_task_delete "$id" --yes 2>&1)"; then
-        _UI_STATUS_MSG="$out"
-    else
-        _UI_STATUS_MSG="Error: ${out}"
-    fi
+    _tg_ui_run_action tg_task_delete "$id" --yes
 }
 
-_tg_ui_prompt_ai() {
-    local ollama_url="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
-    local model="${TG_OLLAMA_MODEL:-}"
+_tg_ui_load_ai_modules() {
+    if declare -F tg_load_module >/dev/null 2>&1; then
+        tg_load_module "monitor/cpu.sh"
+        tg_load_module "monitor/memory.sh"
+        tg_load_module "monitor/disk.sh"
+        tg_load_module "monitor/processes.sh"
+        tg_load_module "ai/ollama.sh"
+        tg_load_module "ai/context.sh"
+        tg_load_module "ai/prompts.sh"
+    fi
+    declare -F tg_ollama_ask_quiet >/dev/null 2>&1
+}
 
+# Ask the local model; mode "ask" prompts for a question, "plan" plans the day.
+_tg_ui_prompt_ai() {
+    local mode="${1:-ask}"
     if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
         _UI_STATUS_MSG="curl and jq are required for AI prompts."
         return 1
     fi
-
-    if [[ -z "$model" ]]; then
-        model="$(curl -sf --max-time 1 "${ollama_url}/api/tags" 2>/dev/null | jq -r '.models[0].name // empty' 2>/dev/null || true)"
+    if ! _tg_ui_load_ai_modules; then
+        _UI_STATUS_MSG="AI modules unavailable."
+        return 1
     fi
-    if [[ -z "$model" ]]; then
-        _UI_STATUS_MSG="No local Ollama model available. Run: ollama pull <model>"
+    local err
+    if ! err="$(tg_ollama_check_host 2>&1)"; then
+        _UI_STATUS_MSG="$(_tg_ui_clean_err "$err")"
+        return 1
+    fi
+    if ! tg_ollama_is_available || ! tg_ollama_pick_model 2>/dev/null; then
+        _UI_STATUS_MSG="Ollama unavailable or no model installed (ollama serve; ollama pull llama3.2)."
         return 1
     fi
 
-    tput cnorm 2>/dev/null || true
-    printf '\r\033[K'
-    local prompt_text
-    read -r -p "Ask AI ($model): " prompt_text
-    tput civis 2>/dev/null || true
-    [[ -z "${prompt_text//[[:space:]]/}" ]] && { _UI_STATUS_MSG="Cancelled."; return 0; }
+    local user_prompt context
+    context="$(tg_ai_build_context 2>/dev/null || true)"
+    if [[ "$mode" == "plan" ]]; then
+        user_prompt="$(tg_ai_prompt_plan "$context")"
+    else
+        local question
+        _tg_ui_prompt question "Ask AI ($TG_AI_MODEL): "
+        [[ -z "${question//[[:space:]]/}" ]] && { _UI_STATUS_MSG="Cancelled."; return 0; }
+        user_prompt="$context"$'\n\n'"Question: $question"
+    fi
 
-    local payload reply
-    payload="$(jq -n --arg m "$model" --arg p "$prompt_text" '{model: $m, prompt: $p, stream: false}')"
-    if reply="$(curl -sf --max-time 20 "${ollama_url}/api/generate" -H 'Content-Type: application/json' -d "$payload" | jq -r '.response // empty' 2>/dev/null)" && [[ -n "$reply" ]]; then
-        _UI_AI_LAST_REPLY="$(printf '%s\n' "$reply" | head -n 10)"
+    printf '\r\033[K%sThinking with %s...%s' "$_UI_DIM" "$TG_AI_MODEL" "$_UI_RST"
+    local reply
+    reply="$(tg_ollama_ask_quiet "$(tg_ai_prompt_system_guard)" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}")"
+    if [[ -n "$reply" ]]; then
+        _UI_AI_LAST_REPLY="$reply"
         _UI_STATUS_MSG="AI replied."
     else
-        _UI_STATUS_MSG="Failed to reach Ollama at ${ollama_url}."
+        _UI_STATUS_MSG="No reply from Ollama at ${TG_OLLAMA_HOST}."
     fi
 }
 
@@ -1590,14 +1631,9 @@ _tg_ui_run_command_mode() {
     local -n view_ref=$1
     local -n quit_ref=$2
 
-    tput cnorm 2>/dev/null || true
-    printf '\r\033[K'
     local cmd_line
-    read -r -p ":" cmd_line
-    tput civis 2>/dev/null || true
-
-    cmd_line="${cmd_line#"${cmd_line%%[![:space:]]*}"}"
-    cmd_line="${cmd_line%"${cmd_line##*[![:space:]]}"}"
+    _tg_ui_prompt cmd_line ":"
+    cmd_line="$(tg_trim "$cmd_line")"
     [[ -z "$cmd_line" ]] && return 0
 
     local cmd arg1 rest
@@ -1607,16 +1643,25 @@ _tg_ui_run_command_mode() {
         q|quit|exit)
             quit_ref="true"
             ;;
-        dashboard|dash) view_ref="1" ;;
+        dashboard|dash|home) view_ref="1" ;;
         tasks)          view_ref="2" ;;
         focus)
             case "${arg1:-}" in
                 start)
-                    if [[ "$rest" =~ ^[1-9][0-9]*$ ]]; then
+                    if [[ "$rest" =~ ^[1-9][0-9]*$ ]] && (( rest <= 600 )); then
                         _FOCUS_PLANNED_MIN="$rest"
                     fi
-                    [[ "$_FOCUS_STATE" != "running" ]] && _tg_ui_focus_start_or_toggle
+                    _tg_ui_focus_sync
+                    [[ "$_FOCUS_STATE" == "idle" ]] && _tg_ui_focus_start_or_toggle
                     view_ref="3"
+                    ;;
+                pause|resume)
+                    _tg_ui_focus_sync
+                    if [[ ( "$arg1" == "pause" && "$_FOCUS_STATE" == "running" ) || ( "$arg1" == "resume" && "$_FOCUS_STATE" == "paused" ) ]]; then
+                        _tg_ui_focus_start_or_toggle
+                    else
+                        _UI_STATUS_MSG="Focus timer is ${_FOCUS_STATE}."
+                    fi
                     ;;
                 stop)
                     _tg_ui_focus_stop
@@ -1631,19 +1676,39 @@ _tg_ui_run_command_mode() {
         reports|report) view_ref="6" ;;
         alerts)         view_ref="A" ;;
         help)           view_ref="?" ;;
-        refresh)        _UI_STATUS_MSG="Refreshed." ;;
+        refresh)        _tg_ui_cache_clear; _UI_STATUS_MSG="Refreshed." ;;
         task)
             _tg_ui_ensure_task_modules
+            local arg_rest="$rest"
             case "${arg1:-}" in
-                add)      _UI_STATUS_MSG="$(tg_task_add "$rest" 2>&1 || true)" ;;
-                complete) _UI_STATUS_MSG="$(tg_task_complete "$rest" 2>&1 || true)" ;;
-                reopen)   _UI_STATUS_MSG="$(tg_task_reopen "$rest" 2>&1 || true)" ;;
-                delete)   _UI_STATUS_MSG="$(tg_task_delete "$rest" --yes 2>&1 || true)" ;;
-                *)        _UI_STATUS_MSG="Usage: :task add <title> | complete <id> | reopen <id> | delete <id>" ;;
+                add)
+                    if [[ -z "${arg_rest//[[:space:]]/}" ]]; then
+                        _UI_STATUS_MSG="Usage: :task add <title>"
+                    else
+                        _tg_ui_run_action tg_task_add "$arg_rest" </dev/null || true
+                    fi
+                    ;;
+                complete|done) _tg_ui_run_action tg_task_complete "$arg_rest" || true ;;
+                start)         _tg_ui_run_action tg_task_start "$arg_rest" || true ;;
+                reopen)        _tg_ui_run_action tg_task_reopen "$arg_rest" || true ;;
+                delete|rm)
+                    if [[ ! "$arg_rest" =~ ^[1-9][0-9]*$ ]]; then
+                        _UI_STATUS_MSG="Usage: :task delete <id>"
+                    else
+                        local confirm
+                        _tg_ui_prompt confirm "Delete task #${arg_rest}? [y/N]: "
+                        if [[ "$confirm" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+                            _tg_ui_run_action tg_task_delete "$arg_rest" --yes || true
+                        else
+                            _UI_STATUS_MSG="Delete cancelled."
+                        fi
+                    fi
+                    ;;
+                *) _UI_STATUS_MSG="Usage: :task add <title> | done|start|reopen|delete <id>" ;;
             esac
             ;;
         *)
-            _UI_STATUS_MSG="Unknown command: :${cmd} (try :tasks, :focus, :system, :help, :q)"
+            _UI_STATUS_MSG="Unknown command: :${cmd} (try :tasks, :focus start 25, :task add <title>, :help, :q)"
             ;;
     esac
 }
@@ -1662,13 +1727,26 @@ _tg_ui_read_key() {
                 "[B") out_key="DOWN" ;;
                 "[C") out_key="RIGHT" ;;
                 "[D") out_key="LEFT" ;;
+                "[Z") out_key="BTAB" ;;
                 *)    out_key="ESC" ;;
             esac
         else
             out_key="ESC"
         fi
+    elif [[ "$ch" == $'\t' ]]; then
+        out_key="TAB"
     else
         out_key="$ch"
+    fi
+}
+
+# Reload task/activity data with the limits and filters appropriate for a view.
+_tg_ui_refresh_data() {
+    local view="$1" show_all="$2" search_q="$3"
+    if [[ "$view" == "2" ]]; then
+        _tg_ui_collect_db_data 200 "$show_all" "$search_q"
+    else
+        _tg_ui_collect_db_data 10 "false" ""
     fi
 }
 
@@ -1698,9 +1776,9 @@ EOF
     done
 
     _tg_ui_init_colors
-    _tg_ui_focus_init
     _tg_ui_collect_system_metrics
     _tg_ui_collect_db_data 8 "false" ""
+    _tg_ui_focus_init
 
     if [[ "$once" == "true" || ! -t 0 || ! -t 1 ]]; then
         _tg_ui_render_screen "1" "0" "" "false" ""
@@ -1716,27 +1794,43 @@ EOF
     local show_all_tasks="false"
     local search_query=""
     local _UI_AI_LAST_REPLY=""
-    local tick_counter=0
+    local tick_counter=0 backend_ticks=0
     local quit_requested="false"
     local key=""
+    local -a view_cycle=(1 2 3 4 5 6 A)
+
+    # The dashboard runs without errexit: a failing query must never kill the TUI.
+    set +e
+    _UI_STTY_SAVED="$(stty -g 2>/dev/null || true)"
 
     _tg_ui_cleanup() {
+        [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
         tput cnorm 2>/dev/null || true
         tput rmcup 2>/dev/null || true
     }
-    trap '_tg_ui_cleanup' EXIT INT TERM
+    trap '_tg_ui_cleanup' EXIT
+    trap 'quit_requested="true"' INT TERM HUP
     trap 'tick_counter=5' WINCH
 
     tput smcup 2>/dev/null || true
     tput civis 2>/dev/null || true
+    stty -echo 2>/dev/null || true
+    printf '\033[2J'
 
     while [[ "$quit_requested" != "true" ]]; do
+        # Keep the selection within the loaded rows.
+        if (( selected_idx >= ${#_UI_TASK_ROWS[@]} )); then
+            selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 ))
+        fi
+        (( selected_idx < 0 )) && selected_idx=0
+
         printf '\033[H'
         _tg_ui_render_screen "$active_view" "$selected_idx" "$_UI_STATUS_MSG" "$show_all_tasks" "$search_query"
         printf '\033[J'
-        _UI_STATUS_MSG=""
 
         _tg_ui_read_key key
+        [[ "$quit_requested" == "true" ]] && break
+        [[ "$key" != "TICK" ]] && _UI_STATUS_MSG=""
 
         _tg_ui_focus_tick
 
@@ -1744,40 +1838,51 @@ EOF
             TICK)
                 _tg_ui_collect_system_metrics
                 tick_counter=$(( tick_counter + 1 ))
+                backend_ticks=$(( backend_ticks + 1 ))
                 if (( tick_counter >= 5 )); then
                     tick_counter=0
-                    local db_lim=10
-                    [[ "$active_view" == "2" ]] && db_lim=40
-                    _tg_ui_collect_db_data "$db_lim" "$show_all_tasks" "$search_query"
+                    # Re-detect PostgreSQL vs SQLite every ~30s so auto mode can switch.
+                    if (( backend_ticks >= 30 )); then
+                        backend_ticks=0
+                        tg_db_reset_backend_cache
+                    fi
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 continue
                 ;;
-            q|Q)
-                if [[ "$_FOCUS_STATE" == "running" ]]; then
-                    _tg_ui_focus_stop
-                fi
-                break
+            Q)
+                quit_requested="true"
                 ;;
-            1|3|4|5|6)
-                active_view="$key"
-                if [[ "$key" == "1" ]]; then
-                    _tg_ui_collect_db_data 10 "false" ""
+            q|ESC)
+                if [[ "$active_view" != "1" ]]; then
+                    active_view="1"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
+                elif [[ "$key" == "q" ]]; then
+                    quit_requested="true"
                 fi
+                ;;
+            1|3|4|5|6|A|'?')
+                active_view="$key"
+                [[ "$key" == "1" ]] && _tg_ui_refresh_data "1" "false" ""
                 ;;
             2)
                 active_view="2"
-                _tg_ui_collect_db_data 40 "$show_all_tasks" "$search_query"
+                _tg_ui_refresh_data "2" "$show_all_tasks" "$search_query"
                 selected_idx=0
                 ;;
-            A)
-                active_view="A"
-                ;;
-            '?')
-                active_view="?"
-                ;;
-            ESC)
-                active_view="1"
-                _tg_ui_collect_db_data 10 "false" ""
+            TAB|BTAB)
+                local vi=0 n=${#view_cycle[@]} i
+                for (( i = 0; i < n; i++ )); do
+                    [[ "${view_cycle[i]}" == "$active_view" ]] && vi=$i
+                done
+                if [[ "$key" == "TAB" ]]; then
+                    vi=$(( (vi + 1) % n ))
+                else
+                    vi=$(( (vi + n - 1) % n ))
+                fi
+                active_view="${view_cycle[vi]}"
+                _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
+                selected_idx=0
                 ;;
             j|DOWN)
                 if (( ${#_UI_TASK_ROWS[@]} > 0 && selected_idx < ${#_UI_TASK_ROWS[@]} - 1 )); then
@@ -1785,47 +1890,46 @@ EOF
                 fi
                 ;;
             k|UP)
-                if (( selected_idx > 0 )); then
+                if [[ "$active_view" == "A" && "$key" == "k" ]]; then
+                    if declare -F tg_load_module >/dev/null 2>&1; then
+                        tg_load_module "alerts/rules.sh"
+                        tg_load_module "alerts/checker.sh"
+                        _tg_ui_run_action tg_alerts_ack all
+                    fi
+                elif (( selected_idx > 0 )); then
                     selected_idx=$(( selected_idx - 1 ))
                 fi
                 ;;
+            g) selected_idx=0 ;;
+            G) selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 )) ;;
             x|X|"")
                 if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
-                    _tg_ui_toggle_selected_task "$selected_idx" || true
-                    local lim=10
-                    [[ "$active_view" == "2" ]] && lim=40
-                    _tg_ui_collect_db_data "$lim" "$show_all_tasks" "$search_query"
-                    if (( selected_idx >= ${#_UI_TASK_ROWS[@]} && selected_idx > 0 )); then
-                        selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 ))
-                    fi
+                    _tg_ui_toggle_selected_task "$selected_idx"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
+                fi
+                ;;
+            i)
+                if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+                    _tg_ui_start_selected_task "$selected_idx"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
             a)
                 if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
-                    _tg_ui_quick_add_task || true
-                    local lim=10
-                    [[ "$active_view" == "2" ]] && lim=40
-                    _tg_ui_collect_db_data "$lim" "$show_all_tasks" "$search_query"
-                    selected_idx=0
+                    _tg_ui_quick_add_task
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
             e)
                 if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
-                    _tg_ui_edit_selected_task "$selected_idx" || true
-                    local lim=10
-                    [[ "$active_view" == "2" ]] && lim=40
-                    _tg_ui_collect_db_data "$lim" "$show_all_tasks" "$search_query"
+                    _tg_ui_edit_selected_task "$selected_idx"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
             d)
                 if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
-                    _tg_ui_delete_selected_task "$selected_idx" || true
-                    local lim=10
-                    [[ "$active_view" == "2" ]] && lim=40
-                    _tg_ui_collect_db_data "$lim" "$show_all_tasks" "$search_query"
-                    if (( selected_idx >= ${#_UI_TASK_ROWS[@]} && selected_idx > 0 )); then
-                        selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 ))
-                    fi
+                    _tg_ui_delete_selected_task "$selected_idx"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
             v)
@@ -1837,66 +1941,63 @@ EOF
                         show_all_tasks="true"
                         _UI_STATUS_MSG="Showing all tasks."
                     fi
-                    _tg_ui_collect_db_data 40 "$show_all_tasks" "$search_query"
+                    _tg_ui_refresh_data "2" "$show_all_tasks" "$search_query"
                     selected_idx=0
                 fi
                 ;;
             /)
                 if [[ "$active_view" == "2" ]]; then
-                    tput cnorm 2>/dev/null || true
-                    printf '\r\033[K'
-                    read -r -p "Search tasks (blank clears): " search_query
-                    tput civis 2>/dev/null || true
-                    _tg_ui_collect_db_data 40 "$show_all_tasks" "$search_query"
+                    _tg_ui_prompt search_query "Search tasks (blank clears): "
+                    search_query="$(tg_trim "$search_query")"
+                    _tg_ui_refresh_data "2" "$show_all_tasks" "$search_query"
                     selected_idx=0
                 fi
                 ;;
-            " "|f|s)
+            " "|f)
                 if [[ "$active_view" == "1" || "$active_view" == "3" ]]; then
                     _tg_ui_focus_start_or_toggle
                 fi
                 ;;
-            S)
+            S|s)
                 if [[ "$active_view" == "1" || "$active_view" == "3" ]]; then
                     _tg_ui_focus_stop
-                    _tg_ui_collect_db_data 10 "$show_all_tasks" "$search_query"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
-            +)
-                if [[ "$active_view" == "3" && "$_FOCUS_STATE" == "idle" ]]; then
+            +|=)
+                if [[ "$active_view" == "3" ]] && (( _FOCUS_PLANNED_MIN < 180 )); then
                     _FOCUS_PLANNED_MIN=$(( _FOCUS_PLANNED_MIN + 5 ))
-                    _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-                    _UI_STATUS_MSG="Focus duration set to ${_FOCUS_PLANNED_MIN}m."
+                    _tg_ui_focus_sync
+                    _UI_STATUS_MSG="Next focus session: ${_FOCUS_PLANNED_MIN}m."
                 fi
                 ;;
-            -)
-                if [[ "$active_view" == "3" && "$_FOCUS_STATE" == "idle" && _FOCUS_PLANNED_MIN -gt 5 ]]; then
+            -|_)
+                if [[ "$active_view" == "3" ]] && (( _FOCUS_PLANNED_MIN > 5 )); then
                     _FOCUS_PLANNED_MIN=$(( _FOCUS_PLANNED_MIN - 5 ))
-                    _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
-                    _UI_STATUS_MSG="Focus duration set to ${_FOCUS_PLANNED_MIN}m."
+                    _tg_ui_focus_sync
+                    _UI_STATUS_MSG="Next focus session: ${_FOCUS_PLANNED_MIN}m."
                 fi
                 ;;
             t)
                 if [[ "$active_view" == "3" && "$_DB_ONLINE" == "true" ]]; then
-                    tput cnorm 2>/dev/null || true
-                    printf '\r\033[K'
-                    local tid ttitle
-                    read -r -p "Task ID to focus on (blank clears): " tid
-                    tput civis 2>/dev/null || true
-                    if [[ -z "${tid//[[:space:]]/}" ]]; then
+                    local tid ttitle=""
+                    _tg_ui_prompt tid "Task ID to focus on (blank clears): "
+                    tid="$(tg_trim "$tid")"
+                    if [[ -z "$tid" ]]; then
                         _FOCUS_TASK_ID=""
                         _FOCUS_TASK_TITLE=""
                         _UI_STATUS_MSG="Cleared focus task."
                     elif [[ "$tid" =~ ^[1-9][0-9]*$ ]]; then
                         if [[ "${_DB_ACTIVE_BACKEND:-postgres}" == "sqlite" ]]; then
-                            ttitle="$(_tg_ui_quiet_sqlite "SELECT title FROM tasks WHERE id = ${tid} LIMIT 1;" -noheader || true)"
+                            ttitle="$(_tg_ui_quiet_sqlite "SELECT title FROM tasks WHERE id = ${tid} LIMIT 1;" -noheader)"
                         else
-                            ttitle="$(_tg_ui_quiet_psql -t -A -v tid="$tid" -f - <<< "SELECT title FROM tasks WHERE id = :'tid'::BIGINT LIMIT 1;" || true)"
+                            ttitle="$(_tg_ui_quiet_psql -t -A -v tid="$tid" -f - <<< "SELECT title FROM tasks WHERE id = :'tid'::BIGINT LIMIT 1;")"
                         fi
                         if [[ -n "$ttitle" ]]; then
                             _FOCUS_TASK_ID="$tid"
                             _FOCUS_TASK_TITLE="$ttitle"
                             _UI_STATUS_MSG="Focus target: #${tid} ${ttitle}"
+                            [[ "$_FOCUS_STATE" != "idle" ]] && _UI_STATUS_MSG+=" (applies to the next session)"
                         else
                             _UI_STATUS_MSG="Task #${tid} not found."
                         fi
@@ -1905,30 +2006,60 @@ EOF
                     fi
                 fi
                 ;;
-            p)
+            p|P)
                 if [[ "$active_view" == "5" ]]; then
-                    _tg_ui_prompt_ai || true
+                    if [[ "$key" == "P" ]]; then
+                        _tg_ui_prompt_ai plan
+                    else
+                        _tg_ui_prompt_ai ask
+                    fi
+                fi
+                ;;
+            c)
+                if [[ "$active_view" == "5" ]]; then
+                    _UI_AI_LAST_REPLY=""
+                elif [[ "$active_view" == "A" ]] && declare -F tg_load_module >/dev/null 2>&1; then
+                    tg_load_module "monitor/cpu.sh"; tg_load_module "monitor/memory.sh"
+                    tg_load_module "monitor/disk.sh"; tg_load_module "monitor/processes.sh"
+                    tg_load_module "alerts/rules.sh"; tg_load_module "productivity/reminders.sh"
+                    tg_load_module "alerts/checker.sh"
+                    printf '\r\033[KRunning alert check...'
+                    local check_out
+                    check_out="$(tg_alerts_check 2>&1)"
+                    _UI_STATUS_MSG="${check_out##*$'\n'}"
+                    _tg_ui_cache_clear
                 fi
                 ;;
             :)
                 _tg_ui_run_command_mode active_view quit_requested
-                _tg_ui_collect_db_data 40 "$show_all_tasks" "$search_query"
+                _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 ;;
             r|R)
                 _tg_ui_collect_system_metrics
-                if declare -F tg_db_reset_backend_cache >/dev/null 2>&1; then
-                    tg_db_reset_backend_cache
-                fi
-                local lim=10
-                [[ "$active_view" == "2" ]] && lim=40
-                _tg_ui_collect_db_data "$lim" "$show_all_tasks" "$search_query"
+                tg_db_reset_backend_cache
+                _tg_ui_cache_clear
+                _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 _UI_STATUS_MSG="Refreshed."
                 ;;
             *)
                 ;;
         esac
+
+        if [[ "$quit_requested" == "true" && "$_FOCUS_STATE" == "running" && "$key" != "TICK" ]]; then
+            local answer
+            _tg_ui_prompt answer "Focus session is running and will keep tracking in the background. Quit? [y/N]: "
+            if [[ ! "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+                quit_requested="false"
+                _UI_STATUS_MSG="Staying in Terminal Guardian."
+            fi
+        fi
     done
 
     _tg_ui_cleanup
-    trap - EXIT INT TERM WINCH
+    trap - EXIT INT TERM HUP WINCH
+    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+        printf "Focus session still %s (%s left). Use 'tg focus status' or 'tg focus stop'.\n" \
+            "$_FOCUS_STATE" "$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")"
+    fi
+    return 0
 }

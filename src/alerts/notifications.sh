@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Desktop notification wrapper via notify-send (Phase 6).
+# Desktop notification wrapper via notify-send.
 
 if [[ -n "${_TG_ALERTS_NOTIFICATIONS_LOADED:-}" ]]; then
     return 0
@@ -21,5 +21,13 @@ tg_notify_send() {
         return 0
     fi
 
-    notify-send -u "$urgency" "Terminal Guardian: $title" "$body"
+    case "$urgency" in
+        low|normal|critical) ;;
+        *) urgency="normal" ;;
+    esac
+
+    if ! notify-send -a "Terminal Guardian" -u "$urgency" "Terminal Guardian: $title" "$body" 2>/dev/null; then
+        tg_log_warn "notify-send failed (no graphical session?): $title"
+        return 1
+    fi
 }

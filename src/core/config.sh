@@ -1,10 +1,35 @@
 #!/usr/bin/env bash
 # Configuration defaults and safe key=value loader for Terminal Guardian.
+#
+# Precedence (highest first):
+#   1. Variables already exported in the environment (e.g. TG_DB_BACKEND=sqlite tg ...)
+#   2. Project/config-dir .env file (database settings only)
+#   3. Config file (~/.config/terminal-guardian/config or --config <path>)
+#   4. Built-in defaults
 
 if [[ -n "${_TG_CORE_CONFIG_LOADED:-}" ]]; then
     return 0
 fi
 readonly _TG_CORE_CONFIG_LOADED=1
+
+# Snapshot TG_* variables that were exported by the caller so that config
+# files never silently override an explicit environment setting.
+declare -gA _TG_ENV_PRESET=()
+_tg_config_snapshot_env() {
+    local name
+    while IFS= read -r name; do
+        if [[ "$name" == TG_* ]]; then
+            _TG_ENV_PRESET["$name"]=1
+        fi
+    done < <(compgen -e)
+    return 0
+}
+_tg_config_snapshot_env
+
+# Returns 0 when the key was explicitly provided via the environment.
+tg_config_is_env_preset() {
+    [[ -n "${_TG_ENV_PRESET[$1]:-}" ]]
+}
 
 tg_config_set_defaults() {
     TG_CONFIG_DIR="${TG_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/terminal-guardian}"
@@ -26,6 +51,7 @@ tg_config_set_defaults() {
     TG_MEMORY_THRESHOLD="${TG_MEMORY_THRESHOLD:-90}"
     TG_DISK_THRESHOLD="${TG_DISK_THRESHOLD:-85}"
     TG_ALERT_COOLDOWN_MINUTES="${TG_ALERT_COOLDOWN_MINUTES:-30}"
+    TG_DEADLINE_WARN_HOURS="${TG_DEADLINE_WARN_HOURS:-2}"
 
     # Focus defaults
     TG_FOCUS_MINUTES="${TG_FOCUS_MINUTES:-50}"
@@ -34,6 +60,8 @@ tg_config_set_defaults() {
     # Local AI (Ollama)
     TG_OLLAMA_HOST="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
     TG_OLLAMA_MODEL="${TG_OLLAMA_MODEL:-}"
+    TG_OLLAMA_TIMEOUT="${TG_OLLAMA_TIMEOUT:-120}"
+    TG_OLLAMA_ALLOW_REMOTE="${TG_OLLAMA_ALLOW_REMOTE:-false}"
 
     # Desktop notifications
     TG_NOTIFICATION_ENABLED="${TG_NOTIFICATION_ENABLED:-true}"
@@ -47,9 +75,14 @@ _tg_config_assign_allowed_key() {
         TG_DB_BACKEND|TG_SQLITE_PATH|\
         TG_DB_HOST|TG_DB_PORT|TG_DB_NAME|TG_DB_USER|\
         TG_CPU_THRESHOLD|TG_MEMORY_THRESHOLD|TG_DISK_THRESHOLD|TG_ALERT_COOLDOWN_MINUTES|\
+        TG_DEADLINE_WARN_HOURS|\
         TG_FOCUS_MINUTES|TG_BREAK_MINUTES|\
-        TG_OLLAMA_HOST|TG_OLLAMA_MODEL|\
+        TG_OLLAMA_HOST|TG_OLLAMA_MODEL|TG_OLLAMA_TIMEOUT|TG_OLLAMA_ALLOW_REMOTE|\
         TG_NOTIFICATION_ENABLED|TG_LOG_LEVEL|TG_LOG_FILE)
+            if tg_config_is_env_preset "$key"; then
+                tg_log_debug "Config key $key ignored (set in environment)."
+                return 0
+            fi
             printf -v "$key" '%s' "$val"
             ;;
         *)
@@ -62,6 +95,13 @@ tg_config_load() {
     tg_config_set_defaults
 
     local cfg="${1:-$TG_CONFIG_FILE}"
+    if [[ -n "${1:-}" ]]; then
+        if [[ ! -f "$cfg" ]]; then
+            tg_log_error "Configuration file not found: $cfg"
+            return "$TG_EXIT_USAGE"
+        fi
+        TG_CONFIG_FILE="$cfg"
+    fi
     if [[ ! -f "$cfg" ]]; then
         tg_log_debug "Configuration file not found ($cfg); using defaults."
         return 0
@@ -90,4 +130,9 @@ tg_config_load() {
             tg_log_warn "Skipping malformed config line in $cfg"
         fi
     done < "$cfg"
+
+    # Derived default: keep the SQLite file in the data dir unless overridden.
+    if [[ -z "${TG_SQLITE_PATH:-}" ]]; then
+        TG_SQLITE_PATH="$TG_DATA_DIR/terminal_guardian.db"
+    fi
 }

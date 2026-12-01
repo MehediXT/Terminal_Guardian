@@ -8,6 +8,9 @@ readonly _TG_CORE_DATABASE_LOADED=1
 
 _TG_RESOLVED_BACKEND=""
 _TG_AUTO_SYNC_DONE="false"
+_TG_DB_ENV_LOADED="false"
+_TG_SQLITE_READY_PATH=""
+_TG_PG_APPLIED_MIGRATIONS=""
 
 _tg_db_default_root_dir() {
     local root_dir="${TG_ROOT_DIR:-}"
@@ -19,8 +22,23 @@ _tg_db_default_root_dir() {
     printf '%s' "$root_dir"
 }
 
+# .env lookup order: $TG_ENV_FILE, <project root>/.env, <config dir>/.env
 _tg_db_default_env_file() {
-    printf '%s/.env' "$(_tg_db_default_root_dir)"
+    local root_env
+    root_env="$(_tg_db_default_root_dir)/.env"
+    if [[ -f "$root_env" ]]; then
+        printf '%s' "$root_env"
+    else
+        printf '%s/.env' "${TG_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/terminal-guardian}"
+    fi
+}
+
+_tg_db_set_unless_env() {
+    local key="$1" val="$2"
+    if declare -F tg_config_is_env_preset >/dev/null 2>&1 && tg_config_is_env_preset "$key"; then
+        return 0
+    fi
+    printf -v "$key" '%s' "$val"
 }
 
 _tg_db_assign_env_key() {
@@ -28,25 +46,27 @@ _tg_db_assign_env_key() {
     local val="$2"
 
     case "$key" in
-        TG_DB_BACKEND|DB_BACKEND)   TG_DB_BACKEND="$val" ;;
-        TG_SQLITE_PATH|SQLITE_PATH) TG_SQLITE_PATH="$val" ;;
-        TG_DB_HOST|DB_HOST)         TG_DB_HOST="$val" ;;
-        TG_DB_PORT|DB_PORT)         TG_DB_PORT="$val" ;;
-        TG_DB_NAME|DB_NAME)         TG_DB_NAME="$val" ;;
-        TG_DB_USER|DB_USER)         TG_DB_USER="$val" ;;
+        TG_DB_BACKEND|DB_BACKEND)   _tg_db_set_unless_env TG_DB_BACKEND "$val" ;;
+        TG_SQLITE_PATH|SQLITE_PATH) _tg_db_set_unless_env TG_SQLITE_PATH "$val" ;;
+        TG_DB_HOST|DB_HOST)         _tg_db_set_unless_env TG_DB_HOST "$val" ;;
+        TG_DB_PORT|DB_PORT)         _tg_db_set_unless_env TG_DB_PORT "$val" ;;
+        TG_DB_NAME|DB_NAME)         _tg_db_set_unless_env TG_DB_NAME "$val" ;;
+        TG_DB_USER|DB_USER)         _tg_db_set_unless_env TG_DB_USER "$val" ;;
         TG_DB_PASSWORD|DB_PASSWORD|PGPASSWORD)
-            TG_DB_PASSWORD="$val"
+            _tg_db_set_unless_env TG_DB_PASSWORD "$val"
             ;;
         TG_DATABASE_URL|DATABASE_URL)
-            TG_DATABASE_URL="$val"
+            _tg_db_set_unless_env TG_DATABASE_URL "$val"
             ;;
         *) ;;
     esac
 }
 
-# Safely load database settings from the project .env file without eval/source.
+# Safely load database settings from a .env file without eval/source.
+# Variables exported in the environment always win over the file.
 tg_db_load_env() {
     local env_file="${1:-${TG_ENV_FILE:-$(_tg_db_default_env_file)}}"
+    _TG_DB_ENV_LOADED="true"
     [[ -f "$env_file" ]] || return 0
 
     local line key val
@@ -67,11 +87,36 @@ tg_db_load_env() {
     done < "$env_file"
 }
 
+# Load .env once per process (skipped when --config was given explicitly).
 _tg_db_refresh_env() {
+    [[ "$_TG_DB_ENV_LOADED" == "true" ]] && return 0
     if [[ "${TG_CONFIG_OVERRIDE_ACTIVE:-false}" != "true" ]]; then
         tg_db_load_env
     fi
+    _TG_DB_ENV_LOADED="true"
 }
+
+# Make PostgreSQL sessions use the local time zone so CURRENT_DATE, ::date and
+# TO_CHAR agree with what the user sees on their clock.
+_tg_db_local_tz() {
+    if [[ -n "${TZ:-}" ]]; then
+        printf '%s' "${TZ#:}"
+        return 0
+    fi
+    local link
+    link="$(readlink -f /etc/localtime 2>/dev/null)" || return 0
+    if [[ "$link" == */zoneinfo/* ]]; then
+        link="${link#*/zoneinfo/}"
+        link="${link#posix/}"
+        link="${link#right/}"
+        printf '%s' "$link"
+    fi
+}
+if [[ -z "${PGTZ:-}" ]]; then
+    _tg_db_tz_name="$(_tg_db_local_tz)"
+    [[ -n "$_tg_db_tz_name" ]] && export PGTZ="$_tg_db_tz_name"
+    unset _tg_db_tz_name
+fi
 
 # ---------------------------------------------------------------------------
 # PostgreSQL helpers
@@ -92,35 +137,42 @@ _tg_db_pg_conn_args() {
     fi
 }
 
+_tg_db_pg_exec() {
+    local -a conn_args=()
+    _tg_db_pg_conn_args conn_args
+    if [[ -n "${TG_DB_PASSWORD:-}" ]]; then
+        PGPASSWORD="$TG_DB_PASSWORD" psql "${conn_args[@]}" "$@"
+    else
+        psql "${conn_args[@]}" "$@"
+    fi
+}
+
+# Probe PostgreSQL; on success records the applied migrations list.
 tg_db_pg_probe() {
     command -v psql >/dev/null 2>&1 || return 1
     _tg_db_refresh_env
 
-    local -a conn_args=()
-    _tg_db_pg_conn_args conn_args
-
-    if [[ -n "${TG_DB_PASSWORD:-}" ]]; then
-        PGPASSWORD="$TG_DB_PASSWORD" PGCONNECT_TIMEOUT=2 \
-            psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q -t -A -c "SELECT 1;" </dev/null >/dev/null 2>&1
-    else
-        PGCONNECT_TIMEOUT=2 \
-            psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q -t -A -c "SELECT 1;" </dev/null >/dev/null 2>&1
-    fi
+    local out
+    out="$(
+        PGCONNECT_TIMEOUT=2 _tg_db_pg_exec -v ON_ERROR_STOP=1 -X -q -t -A -c "
+            SELECT CASE
+                WHEN to_regclass('public.schema_migrations') IS NULL THEN 'ok:'
+                ELSE 'ok:' || COALESCE((SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations), '')
+            END;
+        " </dev/null 2>/dev/null
+    )" || return 1
+    out="$(tg_trim "$out")"
+    [[ "$out" == ok:* ]] || out="ok:"
+    _TG_PG_APPLIED_MIGRATIONS="${out#ok:}"
+    return 0
 }
 
 tg_db_psql() {
     tg_require_cmd psql || return $?
     _tg_db_refresh_env
 
-    local -a conn_args=()
-    _tg_db_pg_conn_args conn_args
-
     local rc=0
-    if [[ -n "${TG_DB_PASSWORD:-}" ]]; then
-        PGPASSWORD="$TG_DB_PASSWORD" psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q "$@" || rc=$?
-    else
-        psql "${conn_args[@]}" -v ON_ERROR_STOP=1 -X -q "$@" || rc=$?
-    fi
+    PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-5}" _tg_db_pg_exec -v ON_ERROR_STOP=1 -X -q "$@" || rc=$?
 
     if (( rc != 0 )); then
         tg_log_error "Database command failed."
@@ -159,11 +211,31 @@ tg_sqlite_nullable() {
     fi
 }
 
+_tg_sqlite_exec() {
+    local db_path="$1"
+    shift
+    sqlite3 -bail -cmd '.timeout 5000' "$@" "$db_path"
+}
+
+# Add a column to an existing SQLite table when an older database lacks it.
+_tg_sqlite_ensure_column() {
+    local db_path="$1" table="$2" column="$3" decl="$4"
+    local cols
+    cols="$(_tg_sqlite_exec "$db_path" -noheader <<< "SELECT name FROM pragma_table_info('$table');")" || return $?
+    if ! grep -qx "$column" <<< "$cols"; then
+        _tg_sqlite_exec "$db_path" <<< "ALTER TABLE $table ADD COLUMN $column $decl;" || return $?
+    fi
+}
+
 tg_sqlite_init() {
     tg_require_cmd sqlite3 || return $?
 
     local db_path db_dir schema_file is_new="false"
     db_path="$(tg_sqlite_path)"
+    if [[ "$_TG_SQLITE_READY_PATH" == "$db_path" && -f "$db_path" ]]; then
+        return 0
+    fi
+
     db_dir="$(dirname "$db_path")"
     mkdir -p "$db_dir"
     [[ ! -f "$db_path" ]] && is_new="true"
@@ -174,15 +246,41 @@ tg_sqlite_init() {
         return "$TG_EXIT_ERROR"
     fi
 
-    if ! sqlite3 -bail "$db_path" < "$schema_file"; then
+    if ! _tg_sqlite_exec "$db_path" < "$schema_file"; then
         tg_log_error "Failed to initialize SQLite database: $db_path"
         return "$TG_EXIT_DB"
     fi
+
+    # Upgrade databases created by older versions.
+    _tg_sqlite_ensure_column "$db_path" reminders synced_at "TEXT" || return "$TG_EXIT_DB"
+    _tg_sqlite_ensure_column "$db_path" reminders pg_id "INTEGER" || return "$TG_EXIT_DB"
+    _tg_sqlite_ensure_column "$db_path" alert_events pg_id "INTEGER" || return "$TG_EXIT_DB"
+    _tg_sqlite_exec "$db_path" <<'SQL' || return "$TG_EXIT_DB"
+CREATE TRIGGER IF NOT EXISTS trg_reminders_mark_dirty
+AFTER UPDATE OF task_id, message, remind_at, is_sent ON reminders
+WHEN OLD.synced_at IS NOT NULL
+BEGIN
+    UPDATE reminders SET synced_at = NULL WHERE id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_reminders_tombstone
+AFTER DELETE ON reminders
+WHEN OLD.pg_id IS NOT NULL
+BEGIN
+    INSERT INTO sync_deletions (table_name, pg_id) VALUES ('reminders', OLD.pg_id);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_alerts_mark_dirty
+AFTER UPDATE OF acknowledged_at ON alert_events
+WHEN OLD.synced_at IS NOT NULL
+BEGIN
+    UPDATE alert_events SET synced_at = NULL WHERE id = NEW.id;
+END;
+SQL
 
     if [[ "$is_new" == "true" ]]; then
         chmod 600 "$db_path" 2>/dev/null || true
         tg_log_info "Initialized local SQLite database: $db_path"
     fi
+    _TG_SQLITE_READY_PATH="$db_path"
 }
 
 tg_db_sqlite_raw() {
@@ -195,7 +293,7 @@ tg_db_sqlite_raw() {
 
     local sql="$1"
     shift
-    if ! sqlite3 -bail "$@" "$db_path" <<< $'PRAGMA foreign_keys = ON;\n'"$sql"; then
+    if ! _tg_sqlite_exec "$db_path" "$@" <<< $'PRAGMA foreign_keys = ON;\n'"$sql"; then
         tg_log_error "SQLite command failed."
         return "$TG_EXIT_DB"
     fi
@@ -207,7 +305,7 @@ tg_db_sqlite_query() {
 }
 
 # ---------------------------------------------------------------------------
-# Backend resolution & SQLite -> PostgreSQL sync
+# Backend resolution & generic helpers
 # ---------------------------------------------------------------------------
 
 tg_db_reset_backend_cache() {
@@ -223,15 +321,19 @@ _tg_db_sqlite_pending_count() {
 
     local cnt
     cnt="$(
-        sqlite3 -noheader "$db_path" "
-            SELECT
-                COALESCE((SELECT COUNT(*) FROM categories WHERE synced_at IS NULL), 0) +
-                COALESCE((SELECT COUNT(*) FROM tasks WHERE synced_at IS NULL), 0) +
-                COALESCE((SELECT COUNT(*) FROM focus_sessions WHERE synced_at IS NULL), 0) +
-                COALESCE((SELECT COUNT(*) FROM alert_events WHERE synced_at IS NULL), 0);
-        " 2>/dev/null || printf '0'
+        _tg_sqlite_exec "$db_path" -noheader <<'SQL' 2>/dev/null || printf '0'
+SELECT
+    COALESCE((SELECT COUNT(*) FROM categories WHERE synced_at IS NULL), 0) +
+    COALESCE((SELECT COUNT(*) FROM tasks WHERE synced_at IS NULL), 0) +
+    COALESCE((SELECT COUNT(*) FROM focus_sessions WHERE synced_at IS NULL AND status <> 'running'), 0) +
+    COALESCE((SELECT COUNT(*) FROM alert_events WHERE synced_at IS NULL), 0) +
+    COALESCE((SELECT COUNT(*) FROM reminders WHERE synced_at IS NULL), 0) +
+    COALESCE((SELECT COUNT(*) FROM sync_deletions), 0);
+SQL
     )"
-    printf '%s' "${cnt:-0}"
+    cnt="$(tg_trim "$cnt")"
+    [[ "$cnt" =~ ^[0-9]+$ ]] || cnt=0
+    printf '%s' "$cnt"
 }
 
 _tg_db_auto_sync_if_needed() {
@@ -245,13 +347,30 @@ _tg_db_auto_sync_if_needed() {
     fi
 }
 
-tg_db_backend() {
-    _tg_db_refresh_env
+# Apply any migration files that PostgreSQL has not seen yet (additive, idempotent).
+_tg_db_pg_auto_migrate() {
+    local migrations_dir file version missing="false"
+    migrations_dir="$(_tg_db_default_root_dir)/database/migrations"
+    [[ -d "$migrations_dir" ]] || return 0
+    for file in "$migrations_dir"/*.sql; do
+        [[ -e "$file" ]] || continue
+        version="$(basename "$file")"
+        if [[ ",${_TG_PG_APPLIED_MIGRATIONS}," != *",${version},"* ]]; then
+            missing="true"
+            break
+        fi
+    done
+    [[ "$missing" == "true" ]] || return 0
+    tg_log_info "Applying pending PostgreSQL migrations automatically."
+    tg_db_migrate "$migrations_dir" >/dev/null
+}
 
-    if [[ -n "$_TG_RESOLVED_BACKEND" ]]; then
-        printf '%s' "$_TG_RESOLVED_BACKEND"
-        return 0
-    fi
+# Resolve the active backend into $_TG_RESOLVED_BACKEND in the *current* shell,
+# so the result is cached for the rest of the process. Call this before using
+# $_TG_RESOLVED_BACKEND; do not call it inside $(...) if you want caching.
+tg_db_resolve_backend() {
+    _tg_db_refresh_env
+    [[ -n "$_TG_RESOLVED_BACKEND" ]] && return 0
 
     local mode="${TG_DB_BACKEND:-auto}"
     case "${mode,,}" in
@@ -265,10 +384,12 @@ tg_db_backend() {
                 return "$TG_EXIT_DB"
             fi
             _TG_RESOLVED_BACKEND="postgres"
+            _tg_db_pg_auto_migrate || return $?
             ;;
         auto|"")
             if tg_db_pg_probe; then
                 _TG_RESOLVED_BACKEND="postgres"
+                _tg_db_pg_auto_migrate || tg_log_warn "Automatic migration failed; run 'tg db migrate'."
                 _tg_db_auto_sync_if_needed
             else
                 tg_sqlite_init || return $?
@@ -280,8 +401,41 @@ tg_db_backend() {
             return "$TG_EXIT_VALIDATION"
             ;;
     esac
+}
 
+# Print the active backend name (postgres|sqlite).
+tg_db_backend() {
+    tg_db_resolve_backend || return $?
     printf '%s' "$_TG_RESOLVED_BACKEND"
+}
+
+# Run a read query on whichever backend is active and print rows as
+# \x1f-separated fields without headers.
+#   tg_db_select <postgres_sql> <sqlite_sql> [psql -v bindings...]
+tg_db_select() {
+    local pg_sql="$1" sq_sql="$2"
+    shift 2
+    tg_db_resolve_backend || return $?
+    if [[ "$_TG_RESOLVED_BACKEND" == "sqlite" ]]; then
+        tg_db_sqlite_query "$sq_sql" -noheader -separator $'\x1f'
+    else
+        tg_db_query "$pg_sql" -t -A -F $'\x1f' "$@"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# SQLite -> PostgreSQL sync
+# ---------------------------------------------------------------------------
+
+_tg_db_sqlite_mark_synced() {
+    local table="$1" sq_id="$2" pg_id="${3:-}"
+    local set_pg=""
+    [[ "$pg_id" =~ ^[0-9]+$ ]] && set_pg="pg_id = ${pg_id},"
+    tg_db_sqlite_raw "
+        UPDATE ${table}
+        SET ${set_pg} synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+        WHERE id = ${sq_id};
+    " >/dev/null
 }
 
 tg_db_sync() {
@@ -302,6 +456,7 @@ tg_db_sync() {
     fi
 
     tg_require_cmd sqlite3 || return $?
+    tg_sqlite_init || return $?
 
     local pending
     pending="$(_tg_db_sqlite_pending_count)"
@@ -310,16 +465,30 @@ tg_db_sync() {
         return 0
     fi
 
-    # Ensure PostgreSQL tables exist before syncing
-    local has_tasks
-    has_tasks="$(tg_db_psql -t -A -c "SELECT CASE WHEN to_regclass('public.tasks') IS NOT NULL THEN '1' ELSE '0' END;")" || return $?
-    if [[ "$has_tasks" != "1" ]]; then
-        tg_db_migrate "$(_tg_db_default_root_dir)/database/migrations" >/dev/null || return $?
-    fi
+    # Ensure PostgreSQL schema is current before syncing
+    local saved_backend="$_TG_RESOLVED_BACKEND"
+    _TG_RESOLVED_BACKEND="postgres"
+    _tg_db_pg_auto_migrate || { _TG_RESOLVED_BACKEND="$saved_backend"; return "$TG_EXIT_DB"; }
+    _TG_RESOLVED_BACKEND="$saved_backend"
 
-    local cat_count=0 task_count=0 focus_count=0 alert_count=0
+    local cat_count=0 task_count=0 focus_count=0 alert_count=0 rem_count=0 del_count=0
+    local sep=$'\x1f'
 
-    # 1. Sync categories
+    # 0. Replay deletions of rows that were previously pushed
+    local del_rows sq_did sq_dtable sq_dpg
+    del_rows="$(tg_db_sqlite_raw "SELECT id, table_name, pg_id FROM sync_deletions ORDER BY id;" -noheader -separator "$sep")" || return $?
+    while IFS="$sep" read -r sq_did sq_dtable sq_dpg; do
+        [[ -z "$sq_did" ]] && continue
+        case "$sq_dtable" in
+            tasks|categories|reminders) ;;
+            *) continue ;;
+        esac
+        tg_db_query "DELETE FROM ${sq_dtable} WHERE id = :'pg_id'::BIGINT;" -v pg_id="$sq_dpg" >/dev/null || return $?
+        tg_db_sqlite_raw "DELETE FROM sync_deletions WHERE id = ${sq_did};" >/dev/null || return $?
+        del_count=$(( del_count + 1 ))
+    done <<< "$del_rows"
+
+    # 1. Categories
     local cat_rows sq_cid sq_cname sq_ccreated pg_cid
     cat_rows="$(
         tg_db_sqlite_raw "
@@ -327,10 +496,10 @@ tg_db_sync() {
             FROM categories
             WHERE synced_at IS NULL
             ORDER BY id ASC;
-        " -noheader -separator $'\x1f'
+        " -noheader -separator "$sep"
     )" || return $?
 
-    while IFS=$'\x1f' read -r sq_cid sq_cname sq_ccreated; do
+    while IFS="$sep" read -r sq_cid sq_cname sq_ccreated; do
         [[ -z "$sq_cid" ]] && continue
         pg_cid="$(
             tg_db_query "
@@ -347,22 +516,17 @@ tg_db_sync() {
                 SELECT id FROM inserted UNION ALL SELECT id FROM existing LIMIT 1;
             " -t -A -v cat_name="$sq_cname" -v created_at="$sq_ccreated"
         )" || return $?
-        pg_cid="$(tg_trim "$pg_cid")"
-        tg_db_sqlite_raw "
-            UPDATE categories
-            SET pg_id = ${pg_cid:-NULL},
-                synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-            WHERE id = ${sq_cid};
-        " >/dev/null || return $?
+        _tg_db_sqlite_mark_synced categories "$sq_cid" "$(tg_trim "$pg_cid")" || return $?
         cat_count=$(( cat_count + 1 ))
     done <<< "$cat_rows"
 
-    # 2. Sync tasks
-    local task_rows sq_tid sq_tcat_pg sq_title sq_desc sq_prio sq_stat sq_dead sq_est sq_tcre sq_tupd sq_tcmp pg_tid
+    # 2. Tasks (update in place when already pushed, insert otherwise)
+    local task_rows sq_tid sq_tpg sq_tcat_pg sq_title sq_desc sq_prio sq_stat sq_dead sq_est sq_tcre sq_tupd sq_tcmp pg_tid
     task_rows="$(
         tg_db_sqlite_raw "
             SELECT
                 t.id,
+                COALESCE(t.pg_id, ''),
                 COALESCE(c.pg_id, ''),
                 REPLACE(t.title, char(10), ' '),
                 REPLACE(REPLACE(COALESCE(t.description, ''), char(10), '__TG_NL__'), char(13), ''),
@@ -377,32 +541,43 @@ tg_db_sync() {
             LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.synced_at IS NULL
             ORDER BY t.id ASC;
-        " -noheader -separator $'\x1f'
+        " -noheader -separator "$sep"
     )" || return $?
 
-    while IFS=$'\x1f' read -r sq_tid sq_tcat_pg sq_title sq_desc sq_prio sq_stat sq_dead sq_est sq_tcre sq_tupd sq_tcmp; do
+    while IFS="$sep" read -r sq_tid sq_tpg sq_tcat_pg sq_title sq_desc sq_prio sq_stat sq_dead sq_est sq_tcre sq_tupd sq_tcmp; do
         [[ -z "$sq_tid" ]] && continue
         sq_desc="${sq_desc//__TG_NL__/$'\n'}"
         pg_tid="$(
             tg_db_query "
-                INSERT INTO tasks (
-                    category_id, title, description, priority, status,
-                    deadline, estimated_minutes, created_at, updated_at, completed_at
+                WITH upd AS (
+                    UPDATE tasks SET
+                        category_id = NULLIF(:'cat_id', '')::BIGINT,
+                        title = :'title',
+                        description = NULLIF(:'desc', ''),
+                        priority = :'prio',
+                        status = :'stat',
+                        deadline = NULLIF(:'dead', '')::TIMESTAMPTZ,
+                        estimated_minutes = NULLIF(:'est', '')::INTEGER,
+                        updated_at = :'upd'::TIMESTAMPTZ,
+                        completed_at = NULLIF(:'cmp', '')::TIMESTAMPTZ
+                    WHERE id = NULLIF(:'pg_id', '')::BIGINT
+                    RETURNING id
+                ),
+                ins AS (
+                    INSERT INTO tasks (
+                        category_id, title, description, priority, status,
+                        deadline, estimated_minutes, created_at, updated_at, completed_at
+                    )
+                    SELECT
+                        NULLIF(:'cat_id', '')::BIGINT, :'title', NULLIF(:'desc', ''), :'prio', :'stat',
+                        NULLIF(:'dead', '')::TIMESTAMPTZ, NULLIF(:'est', '')::INTEGER,
+                        :'cre'::TIMESTAMPTZ, :'upd'::TIMESTAMPTZ, NULLIF(:'cmp', '')::TIMESTAMPTZ
+                    WHERE NOT EXISTS (SELECT 1 FROM upd)
+                    RETURNING id
                 )
-                VALUES (
-                    NULLIF(:'cat_id', '')::BIGINT,
-                    :'title',
-                    NULLIF(:'desc', ''),
-                    :'prio',
-                    :'stat',
-                    NULLIF(:'dead', '')::TIMESTAMPTZ,
-                    NULLIF(:'est', '')::INTEGER,
-                    :'cre'::TIMESTAMPTZ,
-                    :'upd'::TIMESTAMPTZ,
-                    NULLIF(:'cmp', '')::TIMESTAMPTZ
-                )
-                RETURNING id;
+                SELECT id FROM upd UNION ALL SELECT id FROM ins;
             " -t -A \
+                -v pg_id="$sq_tpg" \
                 -v cat_id="$sq_tcat_pg" \
                 -v title="$sq_title" \
                 -v desc="$sq_desc" \
@@ -414,17 +589,11 @@ tg_db_sync() {
                 -v upd="$sq_tupd" \
                 -v cmp="$sq_tcmp"
         )" || return $?
-        pg_tid="$(tg_trim "$pg_tid")"
-        tg_db_sqlite_raw "
-            UPDATE tasks
-            SET pg_id = ${pg_tid:-NULL},
-                synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-            WHERE id = ${sq_tid};
-        " >/dev/null || return $?
+        _tg_db_sqlite_mark_synced tasks "$sq_tid" "$(tg_trim "$pg_tid")" || return $?
         task_count=$(( task_count + 1 ))
     done <<< "$task_rows"
 
-    # 3. Sync focus_sessions
+    # 3. Finished focus sessions (running ones are synced once they end)
     local focus_rows sq_fid sq_ftask_pg sq_fstart sq_fend sq_fplan sq_fact sq_fstat sq_fnotes
     focus_rows="$(
         tg_db_sqlite_raw "
@@ -439,12 +608,12 @@ tg_db_sync() {
                 REPLACE(REPLACE(COALESCE(f.notes, ''), char(10), '__TG_NL__'), char(13), '')
             FROM focus_sessions f
             LEFT JOIN tasks t ON t.id = f.task_id
-            WHERE f.synced_at IS NULL
+            WHERE f.synced_at IS NULL AND f.status <> 'running'
             ORDER BY f.id ASC;
-        " -noheader -separator $'\x1f'
+        " -noheader -separator "$sep"
     )" || return $?
 
-    while IFS=$'\x1f' read -r sq_fid sq_ftask_pg sq_fstart sq_fend sq_fplan sq_fact sq_fstat sq_fnotes; do
+    while IFS="$sep" read -r sq_fid sq_ftask_pg sq_fstart sq_fend sq_fplan sq_fact sq_fstat sq_fnotes; do
         [[ -z "$sq_fid" ]] && continue
         sq_fnotes="${sq_fnotes//__TG_NL__/$'\n'}"
         tg_db_query "
@@ -467,20 +636,17 @@ tg_db_sync() {
           -v actual_seconds="$sq_fact" \
           -v status="$sq_fstat" \
           -v notes="$sq_fnotes" >/dev/null || return $?
-        tg_db_sqlite_raw "
-            UPDATE focus_sessions
-            SET synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-            WHERE id = ${sq_fid};
-        " >/dev/null || return $?
+        _tg_db_sqlite_mark_synced focus_sessions "$sq_fid" || return $?
         focus_count=$(( focus_count + 1 ))
     done <<< "$focus_rows"
 
-    # 4. Sync alert_events
-    local alert_rows sq_aid sq_atype sq_asev sq_amsg sq_amval sq_atval sq_acre sq_aack
+    # 4. Alert events
+    local alert_rows sq_aid sq_apg sq_atype sq_asev sq_amsg sq_amval sq_atval sq_acre sq_aack pg_aid
     alert_rows="$(
         tg_db_sqlite_raw "
             SELECT
                 id,
+                COALESCE(pg_id, ''),
                 alert_type,
                 severity,
                 REPLACE(REPLACE(message, char(10), '__TG_NL__'), char(13), ''),
@@ -491,45 +657,105 @@ tg_db_sync() {
             FROM alert_events
             WHERE synced_at IS NULL
             ORDER BY id ASC;
-        " -noheader -separator $'\x1f'
+        " -noheader -separator "$sep"
     )" || return $?
 
-    while IFS=$'\x1f' read -r sq_aid sq_atype sq_asev sq_amsg sq_amval sq_atval sq_acre sq_aack; do
+    while IFS="$sep" read -r sq_aid sq_apg sq_atype sq_asev sq_amsg sq_amval sq_atval sq_acre sq_aack; do
         [[ -z "$sq_aid" ]] && continue
         sq_amsg="${sq_amsg//__TG_NL__/$'\n'}"
-        tg_db_query "
-            INSERT INTO alert_events (
-                alert_type, severity, message, metric_value, threshold_value, created_at, acknowledged_at
-            )
-            VALUES (
-                :'atype',
-                :'asev',
-                :'amsg',
-                NULLIF(:'amval', '')::NUMERIC,
-                NULLIF(:'atval', '')::NUMERIC,
-                :'acre'::TIMESTAMPTZ,
-                NULLIF(:'aack', '')::TIMESTAMPTZ
-            );
-        " -v atype="$sq_atype" \
-          -v asev="$sq_asev" \
-          -v amsg="$sq_amsg" \
-          -v amval="$sq_amval" \
-          -v atval="$sq_atval" \
-          -v acre="$sq_acre" \
-          -v aack="$sq_aack" >/dev/null || return $?
-        tg_db_sqlite_raw "
-            UPDATE alert_events
-            SET synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-            WHERE id = ${sq_aid};
-        " >/dev/null || return $?
+        pg_aid="$(
+            tg_db_query "
+                WITH upd AS (
+                    UPDATE alert_events
+                    SET acknowledged_at = NULLIF(:'aack', '')::TIMESTAMPTZ
+                    WHERE id = NULLIF(:'pg_id', '')::BIGINT
+                    RETURNING id
+                ),
+                ins AS (
+                    INSERT INTO alert_events (
+                        alert_type, severity, message, metric_value, threshold_value, created_at, acknowledged_at
+                    )
+                    SELECT
+                        :'atype', :'asev', :'amsg',
+                        NULLIF(:'amval', '')::NUMERIC,
+                        NULLIF(:'atval', '')::NUMERIC,
+                        :'acre'::TIMESTAMPTZ,
+                        NULLIF(:'aack', '')::TIMESTAMPTZ
+                    WHERE NOT EXISTS (SELECT 1 FROM upd)
+                    RETURNING id
+                )
+                SELECT id FROM upd UNION ALL SELECT id FROM ins;
+            " -t -A \
+              -v pg_id="$sq_apg" \
+              -v atype="$sq_atype" \
+              -v asev="$sq_asev" \
+              -v amsg="$sq_amsg" \
+              -v amval="$sq_amval" \
+              -v atval="$sq_atval" \
+              -v acre="$sq_acre" \
+              -v aack="$sq_aack"
+        )" || return $?
+        _tg_db_sqlite_mark_synced alert_events "$sq_aid" "$(tg_trim "$pg_aid")" || return $?
         alert_count=$(( alert_count + 1 ))
     done <<< "$alert_rows"
 
+    # 5. Reminders
+    local rem_rows sq_rid sq_rpg sq_rtask_pg sq_rmsg sq_rat sq_rsent sq_rcre pg_rid
+    rem_rows="$(
+        tg_db_sqlite_raw "
+            SELECT
+                r.id,
+                COALESCE(r.pg_id, ''),
+                COALESCE(t.pg_id, ''),
+                REPLACE(REPLACE(r.message, char(10), '__TG_NL__'), char(13), ''),
+                r.remind_at,
+                CASE WHEN r.is_sent = 1 THEN 'true' ELSE 'false' END,
+                r.created_at
+            FROM reminders r
+            LEFT JOIN tasks t ON t.id = r.task_id
+            WHERE r.synced_at IS NULL
+            ORDER BY r.id ASC;
+        " -noheader -separator "$sep"
+    )" || return $?
+
+    while IFS="$sep" read -r sq_rid sq_rpg sq_rtask_pg sq_rmsg sq_rat sq_rsent sq_rcre; do
+        [[ -z "$sq_rid" ]] && continue
+        sq_rmsg="${sq_rmsg//__TG_NL__/$'\n'}"
+        pg_rid="$(
+            tg_db_query "
+                WITH upd AS (
+                    UPDATE reminders SET
+                        task_id = NULLIF(:'task_id', '')::BIGINT,
+                        message = :'msg',
+                        remind_at = :'rat'::TIMESTAMPTZ,
+                        is_sent = :'sent'::BOOLEAN
+                    WHERE id = NULLIF(:'pg_id', '')::BIGINT
+                    RETURNING id
+                ),
+                ins AS (
+                    INSERT INTO reminders (task_id, message, remind_at, is_sent, created_at)
+                    SELECT NULLIF(:'task_id', '')::BIGINT, :'msg', :'rat'::TIMESTAMPTZ, :'sent'::BOOLEAN, :'cre'::TIMESTAMPTZ
+                    WHERE NOT EXISTS (SELECT 1 FROM upd)
+                    RETURNING id
+                )
+                SELECT id FROM upd UNION ALL SELECT id FROM ins;
+            " -t -A \
+              -v pg_id="$sq_rpg" \
+              -v task_id="$sq_rtask_pg" \
+              -v msg="$sq_rmsg" \
+              -v rat="$sq_rat" \
+              -v sent="$sq_rsent" \
+              -v cre="$sq_rcre"
+        )" || return $?
+        _tg_db_sqlite_mark_synced reminders "$sq_rid" "$(tg_trim "$pg_rid")" || return $?
+        rem_count=$(( rem_count + 1 ))
+    done <<< "$rem_rows"
+
     if [[ "$quiet" != "true" ]]; then
-        printf 'Synced to PostgreSQL: %d categories, %d tasks, %d focus sessions, %d alerts.\n' \
-            "$cat_count" "$task_count" "$focus_count" "$alert_count"
+        printf 'Synced to PostgreSQL: %d categories, %d tasks, %d focus sessions, %d alerts, %d reminders, %d deletions.\n' \
+            "$cat_count" "$task_count" "$focus_count" "$alert_count" "$rem_count" "$del_count"
     else
-        tg_log_info "Auto-synced offline SQLite data to PostgreSQL ($cat_count categories, $task_count tasks, $focus_count focus sessions, $alert_count alerts)."
+        tg_log_info "Auto-synced offline SQLite data to PostgreSQL ($cat_count categories, $task_count tasks, $focus_count focus sessions, $alert_count alerts, $rem_count reminders, $del_count deletions)."
     fi
 }
 
@@ -568,10 +794,9 @@ tg_db_ensure_migrations_table() {
 
 tg_db_migrate() {
     local migrations_dir="${1:-$(_tg_db_default_root_dir)/database/migrations}"
-    local backend
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
 
-    if [[ "$backend" == "sqlite" ]]; then
+    if [[ "$_TG_RESOLVED_BACKEND" == "sqlite" ]]; then
         tg_sqlite_init || return $?
         printf 'SQLite schema ready at %s.\n' "$(tg_sqlite_path)"
         return 0
@@ -605,31 +830,46 @@ tg_db_migrate() {
             printf "\nINSERT INTO schema_migrations (version) VALUES (:'migration_version');\n"
         } | tg_db_psql -1 -v migration_version="$version" -f - || return $?
         count=$((count + 1))
+        _TG_PG_APPLIED_MIGRATIONS="${_TG_PG_APPLIED_MIGRATIONS:+${_TG_PG_APPLIED_MIGRATIONS},}${version}"
     done
 
     printf 'Migrations complete (%d applied).\n' "$count"
 }
 
 tg_db_status() {
-    local backend
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    local backend="$_TG_RESOLVED_BACKEND"
     local pending
     pending="$(_tg_db_sqlite_pending_count)"
 
     printf 'Active backend : %s\n' "$backend"
+    printf 'Configured     : %s\n' "${TG_DB_BACKEND:-auto}"
     printf 'SQLite path    : %s (pending sync: %s)\n' "$(tg_sqlite_path)" "$pending"
+    if [[ "$backend" == "postgres" ]]; then
+        printf 'PostgreSQL     : %s@%s:%s/%s\n' "${TG_DB_USER}" "${TG_DB_HOST}" "${TG_DB_PORT}" "${TG_DB_NAME}"
+    fi
+    printf '\n'
 
     if [[ "$backend" == "sqlite" ]]; then
         tg_db_sqlite_query "
             SELECT 'categories' AS table_name, COUNT(*) AS rows FROM categories
             UNION ALL SELECT 'tasks', COUNT(*) FROM tasks
             UNION ALL SELECT 'focus_sessions', COUNT(*) FROM focus_sessions
-            UNION ALL SELECT 'alert_events', COUNT(*) FROM alert_events;
+            UNION ALL SELECT 'reminders', COUNT(*) FROM reminders
+            UNION ALL SELECT 'alert_events', COUNT(*) FROM alert_events
+            UNION ALL SELECT 'system_samples', COUNT(*) FROM system_samples;
         " -header -column
         return 0
     fi
 
-    tg_db_ensure_migrations_table || return $?
+    tg_db_psql -c "
+        SELECT 'categories' AS table_name, COUNT(*) AS rows FROM categories
+        UNION ALL SELECT 'tasks', COUNT(*) FROM tasks
+        UNION ALL SELECT 'focus_sessions', COUNT(*) FROM focus_sessions
+        UNION ALL SELECT 'reminders', COUNT(*) FROM reminders
+        UNION ALL SELECT 'alert_events', COUNT(*) FROM alert_events
+        UNION ALL SELECT 'system_samples', COUNT(*) FROM system_samples;
+    " || return $?
     tg_db_psql -c "SELECT version, applied_at FROM schema_migrations ORDER BY version ASC;"
 }
 
@@ -640,9 +880,8 @@ tg_db_cmd() {
     case "$subcmd" in
         check)
             tg_db_check || return $?
-            local backend
-            backend="$(tg_db_backend)" || return $?
-            if [[ "$backend" == "sqlite" ]]; then
+            tg_db_resolve_backend || return $?
+            if [[ "$_TG_RESOLVED_BACKEND" == "sqlite" ]]; then
                 printf 'SQLite fallback OK (%s).\n' "$(tg_sqlite_path)"
             else
                 printf 'PostgreSQL connection OK.\n'
@@ -664,8 +903,8 @@ Usage: tg db <subcommand>
 Subcommands:
   check      Verify database connection (falls back to SQLite in auto mode)
   migrate    Apply PostgreSQL migrations (or initialize SQLite schema)
-  sync       Sync offline SQLite records into PostgreSQL
-  status     Show active backend, SQLite sync state, and migrations
+  sync       Push offline SQLite changes (new, edited, deleted) into PostgreSQL
+  status     Show active backend, row counts, sync state, and migrations
 EOF
             ;;
         *)

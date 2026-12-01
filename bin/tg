@@ -40,24 +40,26 @@ Options:
   -h, --help            Show this help message and exit
 
 Commands:
-  dashboard             Launch Terminal Guardian dashboard (default)
-  task                  Manage tasks (add, list, today, show, update, complete, reopen, delete, overdue)
+  dashboard             Launch the interactive dashboard (default)
+  task                  Manage tasks (add, list, today, show, update, start, complete, reopen, delete, overdue)
   category              Manage task categories (list, add, delete)
-  focus                 Manage focus sessions (start, pause, resume, stop, history)
-  system                Inspect Linux system metrics (status, cpu, memory, disk, network, processes)
-  alerts                Manage alert rules and history (list, history, config, check)
-  ai                    Local Ollama AI assistant (chat, plan, breakdown, review, explain-system)
-  report                Generate reports (daily, weekly)
-  db                    Manage PostgreSQL database (check, migrate, status)
+  focus                 Focus sessions (start, status, watch, pause, resume, stop, history)
+  reminder              Task reminders (add, list, delete, check)
+  system                Linux system metrics (status, cpu, memory, disk, network, processes)
+  alerts                Alerts (list, config, check, history, ack, test, enable, disable)
+  ai                    Local Ollama assistant (chat, ask, plan, breakdown, review, explain-system, models)
+  report                Reports (daily, weekly)
+  db                    Database (check, migrate, sync, status)
   help                  Show help for Terminal Guardian or a specific command
 
 Examples:
   tg
-  tg --help
-  tg db check
+  tg task add "Finish OS lab" -p high --deadline tomorrow -c Study
   tg task today
-  tg focus start --task 12 --minutes 50
+  tg focus start --task 12 --minutes 50 --watch
+  tg reminder add --at "today 17:00" --task 12
   tg system status
+  tg report weekly
 EOF
 }
 
@@ -90,16 +92,16 @@ Subcommands:
   status     Show unified system summary
   cpu        Show CPU utilization and load average
   memory     Show RAM and swap usage
-  disk       Show disk capacity and usage
-  network    Show network interface traffic counters
-  processes  Show top processes by CPU/memory
+  disk       Show disk capacity and usage for all mounted filesystems
+  network    Show network interfaces, live throughput and totals
+  processes  Show top processes (--sort cpu|mem, --limit N)
+
+Options (status/cpu/memory/disk/network):
+  --json            Machine-readable JSON output
+  -i, --interval S  Sampling interval in seconds (CPU/network)
 EOF
             ;;
-        status)
-            tg_monitor_cpu "$@"
-            tg_monitor_memory "$@"
-            tg_monitor_disk "$@"
-            ;;
+        status)    tg_monitor_status "$@" ;;
         cpu)       tg_monitor_cpu "$@" ;;
         memory)    tg_monitor_memory "$@" ;;
         disk)      tg_monitor_disk "$@" ;;
@@ -135,12 +137,22 @@ EOF
     esac
 }
 
+tg_load_monitor_modules() {
+    tg_load_module "monitor/cpu.sh"
+    tg_load_module "monitor/memory.sh"
+    tg_load_module "monitor/disk.sh"
+    tg_load_module "monitor/network.sh"
+    tg_load_module "monitor/processes.sh"
+}
+
 tg_route_command() {
     local command="${1:-dashboard}"
     shift || true
 
     case "$command" in
-        dashboard)
+        dashboard|dash)
+            tg_load_module "alerts/notifications.sh"
+            tg_load_module "productivity/focus.sh"
             tg_dashboard_cmd "$@"
             ;;
         task)
@@ -153,31 +165,37 @@ tg_route_command() {
             tg_category_cmd "$@"
             ;;
         focus)
+            tg_load_module "alerts/notifications.sh"
             tg_load_module "productivity/focus.sh"
             tg_focus_cmd "$@"
             ;;
-        system)
-            tg_load_module "monitor/cpu.sh"
-            tg_load_module "monitor/memory.sh"
-            tg_load_module "monitor/disk.sh"
-            tg_load_module "monitor/network.sh"
-            tg_load_module "monitor/processes.sh"
+        reminder|reminders|remind)
+            tg_load_module "alerts/notifications.sh"
+            tg_load_module "productivity/reminders.sh"
+            tg_reminder_cmd "$@"
+            ;;
+        system|sys)
+            tg_load_monitor_modules
             tg_system_cmd "$@"
             ;;
-        alerts)
+        alerts|alert)
+            tg_load_monitor_modules
             tg_load_module "alerts/rules.sh"
             tg_load_module "alerts/notifications.sh"
+            tg_load_module "productivity/focus.sh"
+            tg_load_module "productivity/reminders.sh"
             tg_load_module "alerts/checker.sh"
             tg_alerts_cmd "$@"
             ;;
         ai)
+            tg_load_monitor_modules
             tg_load_module "ai/ollama.sh"
             tg_load_module "ai/context.sh"
             tg_load_module "ai/prompts.sh"
             tg_load_module "ai/assistant.sh"
             tg_ai_cmd "$@"
             ;;
-        report)
+        report|reports)
             tg_load_module "reports/daily.sh"
             tg_load_module "reports/weekly.sh"
             tg_report_cmd "$@"
@@ -236,7 +254,7 @@ main() {
         esac
     done
 
-    tg_config_load "$config_override"
+    tg_config_load "$config_override" || return $?
     if [[ -n "$config_override" ]]; then
         TG_CONFIG_OVERRIDE_ACTIVE="true"
     else

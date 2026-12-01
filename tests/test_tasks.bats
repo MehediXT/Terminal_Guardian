@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
+load test_helper
+
 setup() {
-    PROJECT_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-    TG_BIN="$PROJECT_ROOT/bin/tg"
-    MOCK_BIN_DIR="$(mktemp -d)"
+    tg_test_setup
+    MOCK_BIN_DIR="$TG_TEST_TMP/mockbin"
     MOCK_PSQL_LOG="$MOCK_BIN_DIR/psql.log"
+    mkdir -p "$MOCK_BIN_DIR"
 }
 
-teardown() {
-    rm -rf "$MOCK_BIN_DIR"
-}
+teardown() { tg_test_teardown; }
 
 _setup_mock_psql() {
     local canned_output="${1:-}"
@@ -23,6 +23,7 @@ printf '%s' "$canned_output"
 EOF
     chmod +x "$MOCK_BIN_DIR/psql"
     export PATH="$MOCK_BIN_DIR:$PATH"
+    export TG_DB_BACKEND=postgres
 }
 
 @test "tg task --help prints task subcommands" {
@@ -31,6 +32,7 @@ EOF
     [[ "$output" == *"add"* ]]
     [[ "$output" == *"reopen"* ]]
     [[ "$output" == *"overdue"* ]]
+    [[ "$output" == *"start"* ]]
 }
 
 @test "tg category --help prints category subcommands" {
@@ -90,6 +92,7 @@ EOF
     grep -q "title=Finish OS lab" "$MOCK_PSQL_LOG"
     grep -q "priority=high" "$MOCK_PSQL_LOG"
     grep -q "estimate=60" "$MOCK_PSQL_LOG"
+    grep -q "deadline=2026-12-01T23:59:59" "$MOCK_PSQL_LOG"
 }
 
 @test "tg task complete and reopen invoke parameterized UPDATE" {
@@ -121,20 +124,56 @@ EOF
     grep -q "cat_name=Study" "$MOCK_PSQL_LOG"
 }
 
-@test "tg auto-creates SQLite fallback and runs full task CRUD when PostgreSQL is unavailable" {
-    local tmp_sqlite="$MOCK_BIN_DIR/fallback.db"
-    run env TG_DB_BACKEND=auto TG_DB_HOST=127.0.0.1 TG_DB_PORT=59999 TG_SQLITE_PATH="$tmp_sqlite" \
+@test "auto mode falls back to SQLite and runs full task CRUD when PostgreSQL is unavailable" {
+    run env TG_DB_BACKEND=auto TG_DB_HOST=127.0.0.1 TG_DB_PORT=59999 \
         "$TG_BIN" task add "Offline sqlite task" --priority high --category "OfflineCat" --deadline "2026-12-01" --estimate 30
     [ "$status" -eq 0 ]
-    [ -f "$tmp_sqlite" ]
+    [ -f "$TG_SQLITE_PATH" ]
     [[ "$output" == *"Created task #1: Offline sqlite task"* ]]
 
-    run env TG_DB_BACKEND=sqlite TG_SQLITE_PATH="$tmp_sqlite" "$TG_BIN" task list
+    run "$TG_BIN" task list
     [ "$status" -eq 0 ]
     [[ "$output" == *"Offline sqlite task"* ]]
     [[ "$output" == *"OfflineCat"* ]]
 
-    run env TG_DB_BACKEND=sqlite TG_SQLITE_PATH="$tmp_sqlite" "$TG_BIN" task complete 1
+    run "$TG_BIN" task start 1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Started task #1"* ]]
+
+    run "$TG_BIN" task complete 1
     [ "$status" -eq 0 ]
     [[ "$output" == *"Completed task #1: Offline sqlite task"* ]]
+}
+
+@test "a task due today is listed today but not overdue" {
+    "$TG_BIN" task add "Due tonight" --deadline today >/dev/null
+    "$TG_BIN" task add "Long overdue" --deadline 2020-01-01 >/dev/null
+
+    run "$TG_BIN" task today
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Due tonight"* ]]
+
+    run "$TG_BIN" task overdue
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Long overdue"* ]]
+    [[ "$output" != *"Due tonight"* ]]
+}
+
+@test "editing or deleting a synced task queues it for the next sync" {
+    "$TG_BIN" task add "Synced task" >/dev/null
+    "$TG_BIN" task add "Doomed task" >/dev/null
+    tg_test_sql "UPDATE tasks SET pg_id = 100 + id, synced_at = '2026-01-01T00:00:00Z';"
+
+    "$TG_BIN" task update 1 --priority critical >/dev/null
+    [ -z "$(tg_test_sql 'SELECT synced_at FROM tasks WHERE id = 1;')" ]
+
+    "$TG_BIN" task delete 2 --yes >/dev/null
+    [ "$(tg_test_sql "SELECT table_name || ':' || pg_id FROM sync_deletions;")" = "tasks:102" ]
+}
+
+@test "tg task show includes focused time" {
+    "$TG_BIN" task add "Show me" >/dev/null
+    run "$TG_BIN" task show 1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Focused:"* ]]
 }

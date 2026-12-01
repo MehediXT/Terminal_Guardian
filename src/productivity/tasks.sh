@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task CRUD and query module for Terminal Guardian (Phase 3).
+# Task CRUD and query module for Terminal Guardian.
 
 if [[ -n "${_TG_PRODUCTIVITY_TASKS_LOADED:-}" ]]; then
     return 0
@@ -30,6 +30,7 @@ Subcommands:
   today      Show active tasks due today
   show       Show details for a task ID
   update     Update an existing task
+  start      Mark a task as in progress
   complete   Mark a task as completed
   reopen     Reopen a completed or cancelled task
   delete     Delete a task
@@ -71,7 +72,8 @@ _tg_task_query_table() {
     local order_clause="$8"
 
     local backend output
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         local -a where_parts=()
@@ -93,10 +95,10 @@ _tg_task_query_table() {
         fi
         case "$date_mode" in
             today)
-                where_parts+=("t.deadline IS NOT NULL AND date(t.deadline) = date('now', 'localtime')")
+                where_parts+=("t.deadline IS NOT NULL AND date(t.deadline, 'localtime') = date('now', 'localtime')")
                 ;;
             today_or_overdue)
-                where_parts+=("t.deadline IS NOT NULL AND date(t.deadline) <= date('now', 'localtime')")
+                where_parts+=("t.deadline IS NOT NULL AND date(t.deadline, 'localtime') <= date('now', 'localtime')")
                 ;;
             overdue)
                 where_parts+=("t.deadline IS NOT NULL AND datetime(t.deadline) < datetime('now')")
@@ -119,7 +121,7 @@ _tg_task_query_table() {
                     COALESCE(c.name, '-') AS category,
                     t.priority,
                     t.status,
-                    COALESCE(SUBSTR(REPLACE(t.deadline, 'T', ' '), 1, 16), '-') AS deadline,
+                    COALESCE(strftime('%Y-%m-%d %H:%M', t.deadline, 'localtime'), SUBSTR(REPLACE(t.deadline, 'T', ' '), 1, 16), '-') AS deadline,
                     COALESCE(CAST(t.estimated_minutes AS TEXT) || 'm', '-') AS est
                 FROM tasks t
                 LEFT JOIN categories c ON c.id = t.category_id
@@ -159,7 +161,7 @@ _tg_task_query_table() {
                 COALESCE(c.name, '-') AS category,
                 t.priority,
                 t.status,
-                COALESCE(TO_CHAR(t.deadline AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), '-') AS deadline_utc,
+                COALESCE(TO_CHAR(t.deadline, 'YYYY-MM-DD HH24:MI'), '-') AS deadline,
                 COALESCE(t.estimated_minutes::TEXT || 'm', '-') AS est
             FROM tasks t
             LEFT JOIN categories c ON c.id = t.category_id
@@ -213,7 +215,8 @@ Options:
   -p, --priority <level>    low | medium | high | critical (default: medium)
   -s, --status <status>     pending | in_progress | completed | cancelled (default: pending)
   -c, --category <name>     Category name (created automatically if new)
-      --deadline <iso>      Deadline date/time (e.g., 2026-12-01 or 2026-12-01T18:00:00+06:00)
+      --deadline <when>     Deadline: 2026-12-01 (end of day), 2026-12-01T18:00,
+                            "today 17:00", "tomorrow", "+2h", "+3d"
   -e, --estimate <minutes>  Estimated duration in minutes
 EOF
                 return "$TG_EXIT_OK"
@@ -282,7 +285,7 @@ EOF
             read -r -p "Category (optional): " category
         fi
         if [[ -z "$deadline" ]]; then
-            read -r -p "Deadline ISO-8601 (optional): " deadline
+            read -r -p "Deadline (YYYY-MM-DD, 'tomorrow', '+2d'; optional): " deadline
         fi
         if [[ -z "$estimate" ]]; then
             read -r -p "Estimated minutes (optional): " estimate
@@ -294,20 +297,22 @@ EOF
     tg_validate_priority "$priority" || return $?
     tg_validate_task_status "$status" || return $?
     if [[ -n "$deadline" ]]; then
-        tg_validate_iso_datetime "$deadline" "deadline" || return $?
+        deadline="$(tg_normalize_datetime "$deadline" "deadline")" || return "$TG_EXIT_VALIDATION"
     fi
     if [[ -n "$estimate" ]]; then
         tg_validate_positive_int "$estimate" "estimated minutes" || return $?
     fi
 
+    tg_db_resolve_backend || return $?
     local category_id=""
-    if [[ -n "$category" ]]; then
+    if [[ -n "${category//[[:space:]]/}" ]]; then
         _tg_tasks_ensure_categories_loaded || return $?
         category_id="$(tg_category_get_or_create_id "$category")" || return $?
     fi
 
     local backend created_id
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         local sq_cat="${category_id:-NULL}"
@@ -543,7 +548,8 @@ EOF
     tg_validate_positive_int "$task_id" "task ID" || return $?
 
     local backend row
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         row="$(
@@ -555,11 +561,13 @@ EOF
                     COALESCE(c.name, '-'),
                     t.priority,
                     t.status,
-                    COALESCE(t.deadline, '-'),
+                    COALESCE(strftime('%Y-%m-%d %H:%M', t.deadline, 'localtime'), t.deadline, '-'),
                     COALESCE(CAST(t.estimated_minutes AS TEXT) || ' min', '-'),
-                    t.created_at,
-                    t.updated_at,
-                    COALESCE(t.completed_at, '-')
+                    strftime('%Y-%m-%d %H:%M', t.created_at, 'localtime'),
+                    strftime('%Y-%m-%d %H:%M', t.updated_at, 'localtime'),
+                    COALESCE(strftime('%Y-%m-%d %H:%M', t.completed_at, 'localtime'), '-'),
+                    COALESCE((SELECT SUM(COALESCE(f.actual_seconds, 0)) FROM focus_sessions f WHERE f.task_id = t.id), 0),
+                    (SELECT COUNT(*) FROM focus_sessions f WHERE f.task_id = t.id)
                 FROM tasks t
                 LEFT JOIN categories c ON c.id = t.category_id
                 WHERE t.id = ${task_id}
@@ -576,11 +584,13 @@ EOF
                     COALESCE(c.name, '-'),
                     t.priority,
                     t.status,
-                    COALESCE(TO_CHAR(t.deadline AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'), '-'),
+                    COALESCE(TO_CHAR(t.deadline, 'YYYY-MM-DD HH24:MI'), '-'),
                     COALESCE(t.estimated_minutes::TEXT || ' min', '-'),
-                    TO_CHAR(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'),
-                    TO_CHAR(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'),
-                    COALESCE(TO_CHAR(t.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'), '-')
+                    TO_CHAR(t.created_at, 'YYYY-MM-DD HH24:MI'),
+                    TO_CHAR(t.updated_at, 'YYYY-MM-DD HH24:MI'),
+                    COALESCE(TO_CHAR(t.completed_at, 'YYYY-MM-DD HH24:MI'), '-'),
+                    COALESCE((SELECT SUM(COALESCE(f.actual_seconds, 0)) FROM focus_sessions f WHERE f.task_id = t.id), 0),
+                    (SELECT COUNT(*) FROM focus_sessions f WHERE f.task_id = t.id)
                 FROM tasks t
                 LEFT JOIN categories c ON c.id = t.category_id
                 WHERE t.id = :'task_id'::BIGINT
@@ -594,8 +604,8 @@ EOF
         return "$TG_EXIT_ERROR"
     fi
 
-    local id title desc cat priority status deadline est created updated completed
-    IFS=$'\x1f' read -r id title desc cat priority status deadline est created updated completed <<< "$row"
+    local id title desc cat priority status deadline est created updated completed focus_secs focus_count
+    IFS=$'\x1f' read -r id title desc cat priority status deadline est created updated completed focus_secs focus_count <<< "$row"
 
     printf 'Task #%s\n' "$id"
     tg_print_hr
@@ -608,6 +618,7 @@ EOF
     printf 'Created:     %s\n' "$created"
     printf 'Updated:     %s\n' "$updated"
     printf 'Completed:   %s\n' "$completed"
+    printf 'Focused:     %s (%s session(s))\n' "$(tg_format_duration "${focus_secs:-0}")" "${focus_count:-0}"
     printf 'Description: %s\n' "${desc:--}"
 }
 
@@ -622,7 +633,7 @@ Options:
   -p, --priority <level>    low | medium | high | critical
   -s, --status <status>     pending | in_progress | completed | cancelled
   -c, --category <name>     Category name (use "none" or "" to clear)
-      --deadline <iso>      Deadline ISO-8601 (use "none" or "" to clear)
+      --deadline <when>     Deadline (ISO-8601, "tomorrow", "+2d"; "none" or "" clears)
   -e, --estimate <minutes>  Estimated minutes (use "none" or "" to clear)
 EOF
         return "$TG_EXIT_OK"
@@ -730,7 +741,7 @@ EOF
         if [[ "$deadline" == "none" ]]; then
             deadline=""
         elif [[ -n "$deadline" ]]; then
-            tg_validate_iso_datetime "$deadline" "deadline" || return $?
+            deadline="$(tg_normalize_datetime "$deadline" "deadline")" || return "$TG_EXIT_VALIDATION"
         fi
     fi
     if [[ "$set_estimate" == "1" ]]; then
@@ -742,7 +753,8 @@ EOF
     fi
 
     local backend updated_title
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         local -a set_parts=()
@@ -762,10 +774,11 @@ EOF
         [[ "$set_estimate" == "1" ]] && set_parts+=("estimated_minutes = ${estimate:-NULL}")
         set_parts+=("updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
 
-        local set_sql
-        local IFS=,
-        set_sql="${set_parts[*]}"
-        unset IFS
+        local set_sql part
+        set_sql=""
+        for part in "${set_parts[@]}"; do
+            set_sql+="${set_sql:+, }${part}"
+        done
 
         updated_title="$(
             tg_db_sqlite_query "
@@ -820,7 +833,8 @@ _tg_task_set_status() {
     local action_label="$3"
 
     local backend updated_title
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         local cmp_expr="NULL"
@@ -874,6 +888,20 @@ EOF
     fi
     tg_validate_positive_int "$task_id" "task ID" || return $?
     _tg_task_set_status "$task_id" "completed" "Completed"
+}
+
+tg_task_start() {
+    local task_id="${1:-}"
+    if [[ "$task_id" == "-h" || "$task_id" == "--help" ]]; then
+        printf 'Usage: tg task start <id>\n'
+        return "$TG_EXIT_OK"
+    fi
+    if [[ -z "$task_id" ]]; then
+        tg_log_error "Task ID is required. Usage: tg task start <id>"
+        return "$TG_EXIT_USAGE"
+    fi
+    tg_validate_positive_int "$task_id" "task ID" || return $?
+    _tg_task_set_status "$task_id" "in_progress" "Started"
 }
 
 tg_task_reopen() {
@@ -930,7 +958,8 @@ EOF
     tg_validate_positive_int "$task_id" "task ID" || return $?
 
     local backend existing_title
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         existing_title="$(
@@ -982,7 +1011,8 @@ tg_task_cmd() {
         today)    tg_task_today "$@" ;;
         show)     tg_task_show "$@" ;;
         update)   tg_task_update "$@" ;;
-        complete) tg_task_complete "$@" ;;
+        start)    tg_task_start "$@" ;;
+        complete|done) tg_task_complete "$@" ;;
         reopen)   tg_task_reopen "$@" ;;
         delete|rm) tg_task_delete "$@" ;;
         overdue)  tg_task_overdue "$@" ;;
