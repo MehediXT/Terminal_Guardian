@@ -10,11 +10,25 @@ readonly _TG_UI_DASHBOARD_LOADED=1
 # Color, layout, and string utilities
 # ---------------------------------------------------------------------------
 
+# 256-color index (0-255) from $1, or the default $2 when unset/invalid.
+_tg_ui_color_index() {
+    local value="${1:-}"
+    if [[ "$value" =~ ^[0-9]{1,3}$ ]] && (( value <= 255 )); then
+        printf '%s' "$value"
+    else
+        printf '%s' "$2"
+    fi
+}
+
 _tg_ui_init_colors() {
     if [[ "${TG_UI_COLOR:-auto}" == "always" ]] || [[ "${TG_UI_COLOR:-auto}" != "never" && -t 1 && -z "${NO_COLOR:-}" ]]; then
         _UI_RST=$'\033[0m'
         _UI_BOLD=$'\033[1m'
-        _UI_DIM=$'\033[2m'
+        # Secondary text uses an explicit light grey instead of SGR 2 (faint):
+        # faint text and bright-black (90) vanish on dark or transparent
+        # terminal backgrounds. Override with TG_UI_MUTED_COLOR /
+        # TG_UI_BORDER_COLOR (256-color index).
+        _UI_DIM=$'\033[38;5;'"$(_tg_ui_color_index "${TG_UI_MUTED_COLOR:-}" 250)"'m'
         _UI_STRIKE=$'\033[9m'
         _UI_GREEN=$'\033[1;32m'
         _UI_GREEN_SOFT=$'\033[0;32m'
@@ -23,7 +37,7 @@ _tg_ui_init_colors() {
         _UI_RED=$'\033[1;31m'
         _UI_BLUE=$'\033[1;34m'
         _UI_WHITE=$'\033[1;37m'
-        _UI_BORDER=$'\033[0;90m'
+        _UI_BORDER=$'\033[0;38;5;'"$(_tg_ui_color_index "${TG_UI_BORDER_COLOR:-}" 246)"'m'
         _UI_ACTIVE_BG=$'\033[42;30;1m'
         _UI_SEL_BG=$'\033[48;5;236m'
     else
