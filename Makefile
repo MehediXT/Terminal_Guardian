@@ -2,11 +2,12 @@ SHELL := /usr/bin/env bash
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
-.PHONY: help lint test check-deps install uninstall
+.PHONY: help lint syntax test check-deps install uninstall
 
 help:
 	@echo "Terminal Guardian - Makefile targets"
 	@echo "  make lint        Run ShellCheck on all bash scripts"
+	@echo "  make syntax      Parse-check all bash scripts with bash -n"
 	@echo "  make test        Run Bats test suite"
 	@echo "  make check-deps  Check required runtime and dev dependencies"
 	@echo "  make install     Install Terminal Guardian for current user"
@@ -14,11 +15,16 @@ help:
 
 lint:
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck -x bin/tg install.sh uninstall.sh src/**/*.sh; \
+		shellcheck -x bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash; \
 	else \
 		echo "shellcheck is not installed; skipping lint." >&2; \
 		exit 1; \
 	fi
+
+syntax:
+	@for f in bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash; do \
+		bash -n "$$f" || exit 1; \
+	done; echo "All scripts parse cleanly."
 
 test:
 	@if command -v bats >/dev/null 2>&1; then \

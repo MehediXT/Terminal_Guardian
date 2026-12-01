@@ -1,5 +1,6 @@
 # Environment and secrets
 .env
+!.env.example
 .pgpass
 config/config
 *.local
@@ -27,5 +28,4 @@ tests/tmp/
 *.sqlite3
 terminal_guardian_project_spec.md
 docs
-config
 plan.txt

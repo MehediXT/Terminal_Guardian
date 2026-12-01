@@ -1,9 +1,9 @@
 [Unit]
 Description=Terminal Guardian periodic alert and reminder check
-After=postgresql.service
+After=default.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/tg alerts check
+ExecStart=%h/.local/bin/tg alerts check --quiet
 StandardOutput=journal
 StandardError=journal

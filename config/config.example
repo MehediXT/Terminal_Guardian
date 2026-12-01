@@ -1,0 +1,30 @@
+# ~/.config/terminal-guardian/config
+# Recommended file permissions: chmod 600 ~/.config/terminal-guardian/config
+# Use PostgreSQL peer authentication, ~/.pgpass (0600), or a .env file
+# (see .env.example) instead of storing passwords here.
+# Values exported in your environment (e.g. TG_DB_BACKEND=sqlite tg ...) override this file.
+
+# auto = PostgreSQL when reachable, otherwise local SQLite (synced back automatically)
+TG_DB_BACKEND="auto"
+
+TG_DB_HOST="localhost"
+TG_DB_PORT="5432"
+TG_DB_NAME="terminal_guardian"
+TG_DB_USER="tg_app"
+
+TG_CPU_THRESHOLD="90"
+TG_MEMORY_THRESHOLD="90"
+TG_DISK_THRESHOLD="85"
+TG_ALERT_COOLDOWN_MINUTES="30"
+TG_DEADLINE_WARN_HOURS="2"
+
+TG_FOCUS_MINUTES="50"
+TG_BREAK_MINUTES="10"
+
+TG_OLLAMA_HOST="http://127.0.0.1:11434"
+TG_OLLAMA_MODEL=""            # empty = first installed model
+TG_OLLAMA_TIMEOUT="120"
+TG_OLLAMA_ALLOW_REMOTE="false" # keep AI traffic on this machine
+
+TG_NOTIFICATION_ENABLED="true"
+TG_LOG_LEVEL="info"

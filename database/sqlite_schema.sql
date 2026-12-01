@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS reminders (
     message TEXT NOT NULL,
     remind_at TEXT NOT NULL,
     is_sent INTEGER NOT NULL DEFAULT 0,
+    synced_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS alert_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alert_events_created_at ON alert_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_alert_events_type_created ON alert_events(alert_type, created_at);
 
 CREATE TABLE IF NOT EXISTS system_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,6 +73,8 @@ CREATE TABLE IF NOT EXISTS system_samples (
     disk_percent REAL,
     load_1m REAL
 );
+
+CREATE INDEX IF NOT EXISTS idx_system_samples_sampled_at ON system_samples(sampled_at);
 
 CREATE TABLE IF NOT EXISTS focus_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,3 +91,36 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_focus_sessions_task_id ON focus_sessions(task_id);
 CREATE INDEX IF NOT EXISTS idx_focus_sessions_started_at ON focus_sessions(started_at);
+
+-- ---------------------------------------------------------------------------
+-- Offline -> PostgreSQL sync bookkeeping
+-- ---------------------------------------------------------------------------
+
+-- Rows deleted locally after they were pushed to PostgreSQL; replayed by `tg db sync`.
+CREATE TABLE IF NOT EXISTS sync_deletions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    table_name TEXT NOT NULL,
+    pg_id INTEGER NOT NULL,
+    deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_tasks_mark_dirty
+AFTER UPDATE OF category_id, title, description, priority, status, deadline, estimated_minutes, completed_at ON tasks
+WHEN OLD.synced_at IS NOT NULL
+BEGIN
+    UPDATE tasks SET synced_at = NULL WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_tasks_tombstone
+AFTER DELETE ON tasks
+WHEN OLD.pg_id IS NOT NULL
+BEGIN
+    INSERT INTO sync_deletions (table_name, pg_id) VALUES ('tasks', OLD.pg_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_categories_tombstone
+AFTER DELETE ON categories
+WHEN OLD.pg_id IS NOT NULL
+BEGIN
+    INSERT INTO sync_deletions (table_name, pg_id) VALUES ('categories', OLD.pg_id);
+END;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task category management module for Terminal Guardian (Phase 3, PostgreSQL + SQLite).
+# Task category management module for Terminal Guardian (PostgreSQL + SQLite).
 
 if [[ -n "${_TG_PRODUCTIVITY_CATEGORIES_LOADED:-}" ]]; then
     return 0
@@ -36,7 +36,8 @@ tg_category_get_or_create_id() {
 
     tg_category_validate_name "$raw_name" || return $?
     name="$(tg_trim "$raw_name")"
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         local q_name
@@ -79,7 +80,8 @@ tg_category_get_or_create_id() {
 
 tg_categories_list() {
     local backend output
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         output="$(
@@ -173,7 +175,8 @@ EOF
     fi
 
     local backend row category_id category_name
-    backend="$(tg_db_backend)" || return $?
+    tg_db_resolve_backend || return $?
+    backend="$_TG_RESOLVED_BACKEND"
 
     if [[ "$backend" == "sqlite" ]]; then
         if [[ "$target" =~ ^[1-9][0-9]*$ ]]; then
