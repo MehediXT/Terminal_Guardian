@@ -4,7 +4,7 @@
 
 Terminal Guardian (`tg`) is a modular, Linux-first, offline-first terminal application written in **Bash**, backed by **PostgreSQL** (with automatic local **SQLite** fallback & sync when offline), and optionally enhanced with a local LLM via **Ollama**.
 
-![Terminal Guardian Productivity Dashboard](pics/photo.png)
+![Terminal Guardian Productivity Dashboard](pics/photo1.png)
 
 ## Features
 
