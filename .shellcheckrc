@@ -5,3 +5,10 @@ enable=all
 external-sources=true
 source-path=SCRIPTDIR
 source-path=SCRIPTDIR/..
+
+# Modules are sourced at runtime by bin/tg (tg_load_module), but ShellCheck
+# checks each file on its own, so shared globals look undefined or unused:
+#   SC2154  "referenced but not assigned" (e.g. TG_EXIT_*, C_*, TG_MON_* from other modules)
+#   SC2034  "appears unused" (defined in core/utils.sh, used elsewhere)
+# SC2178 is a known false positive for namerefs (local -n out_lines=$1).
+disable=SC2154,SC2034,SC2178
