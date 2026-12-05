@@ -57,11 +57,19 @@ tg_config_set_defaults() {
     TG_FOCUS_MINUTES="${TG_FOCUS_MINUTES:-50}"
     TG_BREAK_MINUTES="${TG_BREAK_MINUTES:-10}"
 
+    # Calendar: first day of the week (sun, mon or sat)
+    TG_CALENDAR_WEEK_START="${TG_CALENDAR_WEEK_START:-sun}"
+
+    # Dashboard theme: default, nord, gruvbox or mono
+    TG_UI_THEME="${TG_UI_THEME:-default}"
+
     # Local AI (Ollama)
     TG_OLLAMA_HOST="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
     TG_OLLAMA_MODEL="${TG_OLLAMA_MODEL:-}"
     TG_OLLAMA_TIMEOUT="${TG_OLLAMA_TIMEOUT:-120}"
     TG_OLLAMA_ALLOW_REMOTE="${TG_OLLAMA_ALLOW_REMOTE:-false}"
+    # How long a model stays in RAM after a request (Ollama duration: 5m, 30s, 0, -1)
+    TG_OLLAMA_KEEP_ALIVE="${TG_OLLAMA_KEEP_ALIVE:-5m}"
 
     # Desktop notifications
     TG_NOTIFICATION_ENABLED="${TG_NOTIFICATION_ENABLED:-true}"
@@ -76,8 +84,8 @@ _tg_config_assign_allowed_key() {
         TG_DB_HOST|TG_DB_PORT|TG_DB_NAME|TG_DB_USER|\
         TG_CPU_THRESHOLD|TG_MEMORY_THRESHOLD|TG_DISK_THRESHOLD|TG_ALERT_COOLDOWN_MINUTES|\
         TG_DEADLINE_WARN_HOURS|\
-        TG_FOCUS_MINUTES|TG_BREAK_MINUTES|\
-        TG_OLLAMA_HOST|TG_OLLAMA_MODEL|TG_OLLAMA_TIMEOUT|TG_OLLAMA_ALLOW_REMOTE|\
+        TG_FOCUS_MINUTES|TG_BREAK_MINUTES|TG_CALENDAR_WEEK_START|TG_UI_THEME|\
+        TG_OLLAMA_HOST|TG_OLLAMA_MODEL|TG_OLLAMA_TIMEOUT|TG_OLLAMA_ALLOW_REMOTE|TG_OLLAMA_KEEP_ALIVE|\
         TG_NOTIFICATION_ENABLED|TG_LOG_LEVEL|TG_LOG_FILE)
             if tg_config_is_env_preset "$key"; then
                 tg_log_debug "Config key $key ignored (set in environment)."
@@ -121,9 +129,15 @@ tg_config_load() {
             key="${BASH_REMATCH[1]}"
             val="${BASH_REMATCH[2]}"
             val="$(tg_trim "$val")"
-            # Strip matching surrounding single or double quotes without eval
-            if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then
+            # Quoted value: take what is inside the quotes (a trailing
+            # "# comment" after the closing quote is ignored). Unquoted: drop
+            # an inline " # comment". Never eval'ed.
+            if [[ "$val" =~ ^\"([^\"]*)\"([[:space:]]*(#.*)?)$ || "$val" =~ ^\'([^\']*)\'([[:space:]]*(#.*)?)$ ]]; then
                 val="${BASH_REMATCH[1]}"
+            elif [[ "$val" =~ ^([^#]*[^[:space:]#])[[:space:]]+#.*$ ]]; then
+                val="${BASH_REMATCH[1]}"
+            elif [[ "$val" == \#* ]]; then
+                val=""
             fi
             _tg_config_assign_allowed_key "$key" "$val"
         else
@@ -135,4 +149,49 @@ tg_config_load() {
     if [[ -z "${TG_SQLITE_PATH:-}" ]]; then
         TG_SQLITE_PATH="$TG_DATA_DIR/terminal_guardian.db"
     fi
+}
+
+# Persist one setting in the user config file (creating it with mode 600 when
+# missing). Only keys from the allow-list are accepted and values are written
+# quoted on a single line; the file is still parsed, never sourced.
+#   tg_config_set_value <KEY> <value>
+tg_config_set_value() {
+    local key="$1" val="$2"
+    case "$key" in
+        TG_OLLAMA_MODEL|TG_UI_THEME|TG_CALENDAR_WEEK_START) ;;
+        *)
+            tg_log_error "Refusing to save unsupported config key: $key"
+            return "$TG_EXIT_VALIDATION"
+            ;;
+    esac
+    if [[ "$val" == *[$'\n\r"']* ]]; then
+        tg_log_error "Invalid value for $key."
+        return "$TG_EXIT_VALIDATION"
+    fi
+
+    local cfg="${TG_CONFIG_FILE:-${TG_CONFIG_DIR}/config}"
+    local dir="${cfg%/*}"
+    [[ "$dir" == "$cfg" ]] && dir="."
+    mkdir -p "$dir" || return "$TG_EXIT_ERROR"
+    if [[ ! -f "$cfg" ]]; then
+        ( umask 077; : > "$cfg" ) || return "$TG_EXIT_ERROR"
+    fi
+
+    local tmp line found="false"
+    tmp="$(mktemp "${cfg}.XXXXXX")" || return "$TG_EXIT_ERROR"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^[[:space:]]*${key}= ]]; then
+            if [[ "$found" == "false" ]]; then
+                printf '%s="%s"\n' "$key" "$val" >> "$tmp"
+                found="true"
+            fi
+            continue
+        fi
+        printf '%s\n' "$line" >> "$tmp"
+    done < "$cfg"
+    [[ "$found" == "false" ]] && printf '%s="%s"\n' "$key" "$val" >> "$tmp"
+    chmod --reference="$cfg" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+    mv -f "$tmp" "$cfg" || { rm -f "$tmp"; return "$TG_EXIT_ERROR"; }
+    printf -v "$key" '%s' "$val"
+    return 0
 }
