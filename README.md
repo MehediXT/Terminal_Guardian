@@ -1,64 +1,259 @@
 # Terminal Guardian
 
-> Your personal productivity and Linux system guardian.
+[![CI](https://github.com/MehediXT/Terminal_Guardian/actions/workflows/ci.yml/badge.svg)](https://github.com/MehediXT/Terminal_Guardian/actions/workflows/ci.yml)
+![Bash](https://img.shields.io/badge/bash-4.3%2B-4EAA25?logo=gnubash&logoColor=white)
+![Linux](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Terminal Guardian (`tg`) is a modular, Linux-first, offline-first terminal application written in **Bash**, backed by **PostgreSQL** (with automatic local **SQLite** fallback & sync when offline), and optionally enhanced with a local LLM via **Ollama**.
+> Your personal productivity and Linux system guardian, all in the terminal.
 
-![Terminal Guardian Productivity Dashboard](pics/photo1.png)
+Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data lives in **PostgreSQL**, with an automatic offline **SQLite** fallback that syncs back when PostgreSQL is reachable again.
 
-## Features
+```text
+╭─ ◆ Terminal Guardian ────────────────────────────────────── Sat 05 Dec  22:43:26  ● SQLite ─╮
+│  1 Dash   2 Tasks   3 Focus   4 Sys   5 AI   6 Rep   7 Cal   A Alrt   ? Help                 │
+├─╴Today's Tasks 1/5 done╶─────────────────────┬─╴System╶──────────────────────────────────────┤
+│ ▸ ○ Prepare DB presentation     Crit   12-08 │ CPU  ▕█░░░░░░░░░░░░░░░░░░░░░░▏   5%           │
+│   ○ Finish OS lab report        High    Tmrw │ MEM  ▕█████████████░░░░░░░░░░▏ 8.9G / 15.5G   │
+│   ◐ Read chapter 5: scheduling  Med        - │ DISK ▕███████████████░░░░░░░░▏  67%           │
+│   ○ Gym                         Low    Today │ LOAD 0.91, 0.69, 0.98                         │
+│   ● Submit assignment 2         High       - │ UP   6h 18m                                   │
+│                                              │                                               │
+│                                              │ TOP PROCESSES            CPU    MEM           │
+│                                              │ brave                   32.4%   3.3%          │
+├─╴Focus ○ ready╶──────────────────────────────┼─╴AI Assistant╶────────────────────────────────┤
+│ ⏱ 50:00  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░      │ ◆ qwen2.5-coder:7b  ○ not loaded              │
+│ on Prepare DB presentation                   │ > How can I help you today?                   │
+│ Space start 50m session                      │ open 5: p ask  P plan  U free RAM             │
+├─╴Recent Activity╶────────────────────────────┴───────────────────────────────────────────────┤
+│ 22:43  ● task   Completed: Submit assignment 2                                               │
+│ 22:43  ● task   Created: Finish OS lab report                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  j/k Move  x Done  a Add  e Edit  i Start  d Delete  Space Focus    ◆ qwen2.5-coder:7b
+```
 
-- **Interactive dashboard (`tg`)**: Full-screen, keyboard-driven TUI with tasks, live system metrics, focus timer, AI, reports and alerts screens. Supports Vim-style keys, `Tab` to cycle screens, and `:` command mode.
-- **Tasks & categories (`tg task`, `tg category`)**: `add`, `list`, `today`, `show`, `update`, `start`, `complete`, `reopen`, `delete`, `overdue`. Deadlines accept `2026-12-01` (end of that day), `2026-12-01T18:00`, `"today 17:00"`, `tomorrow`, `+2h` or `+3d`.
-- **Focus sessions (`tg focus`)**: `start`, `status`, `watch` (live countdown), `pause`, `resume`, `stop`, `history`. Sessions are persisted, so a timer started in the CLI shows up in the dashboard (and the reverse), and keeps running after you close either one.
-- **Reminders (`tg reminder`)**: Schedule desktop reminders for tasks or free-form notes (`add`, `list`, `delete`, `check`).
-- **System monitor (`tg system`)**: `status`, `cpu`, `memory`, `disk`, `network` (live throughput), `processes`. Add `--json` for scripting.
-- **Alerts (`tg alerts`)**: `check` evaluates CPU/memory/disk thresholds (with cooldown), overdue and upcoming task deadlines, due reminders and finished focus sessions, and sends `notify-send` desktop notifications. Also `history`, `ack`, `test`, `config`, and `enable`/`disable` for the systemd user timer.
-- **Reports (`tg report`)**: `daily` and `weekly` summaries of completed tasks, focus time (with a 7-day chart), categories, alerts and system load.
-- **Local AI (`tg ai`)**: `chat`, `ask`, `plan`, `breakdown <id>`, `review`, `explain-system`, `models`. It runs against Ollama on loopback only, unless you opt in with `TG_OLLAMA_ALLOW_REMOTE=true`. Model output is only displayed and is never executed.
-- **Database (`tg db`)**: `check`, `migrate`, `sync`, `status`. In `auto` mode Terminal Guardian falls back to local SQLite (`~/.local/share/terminal-guardian/terminal_guardian.db`) when PostgreSQL is unreachable, applies pending migrations automatically, and syncs offline changes back, including edits and deletions of previously synced rows.
+<details>
+<summary>Screenshot</summary>
+
+![Terminal Guardian dashboard](pics/photo1.png)
+
+</details>
+
+## Contents
+
+- [What's new](#whats-new)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Features](#features)
+- [Local AI with Ollama](#local-ai-with-ollama)
+- [Dashboard keys](#dashboard-keys)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Project structure](#project-structure)
+- [Development](#development)
+
+## What's new
+
+- **New dashboard design**: rounded frame, tab bar, panel titles in the borders, and a status bar with key hints and the active AI model.
+- **Themes**: `default`, `nord`, `gruvbox` and `mono`. Press `T` or type `:theme nord`; the choice is saved.
+- **Calendar**: `tg calendar` and dashboard screen `7`, a month view of your deadlines.
+- **AI RAM control**: `tg ai ps | load | unload | use | server`, plus `m` / `L` / `U` keys on the AI screen.
+- **Smoother navigation**: holding `j`/`k` moves smoothly and stops the moment you let go. Screens draw 5–10× faster and without flicker.
+- **Config files** may now have comments after a value (`KEY="value"  # note`).
+
+## Installation
+
+### 1. Install dependencies
+
+**Arch Linux**
+
+```bash
+sudo pacman -S --needed bash sqlite jq curl libnotify   # required + recommended
+sudo pacman -S --needed postgresql                       # optional: PostgreSQL server/client
+sudo pacman -S --needed ollama                           # optional: local AI
+```
+
+**Ubuntu / Debian**
+
+```bash
+sudo apt install bash sqlite3 jq curl libnotify-bin      # required + recommended
+sudo apt install postgresql postgresql-client            # optional: PostgreSQL
+curl -fsSL https://ollama.com/install.sh | sh            # optional: local AI
+```
+
+Check what is installed with `make check-deps`.
+
+### 2. Install Terminal Guardian
+
+```bash
+git clone https://github.com/MehediXT/Terminal_Guardian.git
+cd Terminal_Guardian
+make install          # code in ~/.local/lib/terminal-guardian, command ~/.local/bin/tg
+tg db check           # PostgreSQL if reachable, otherwise local SQLite
+```
+
+You can also run it from the repo without installing: `./bin/tg`.
+
+If `tg` is not found, add `~/.local/bin` to your `PATH` (see [Troubleshooting](#troubleshooting)).
+
+### 3. Optional: PostgreSQL
+
+SQLite works out of the box; no setup needed. To use PostgreSQL instead:
+
+```bash
+sudo -u postgres createuser --pwprompt tg_app
+sudo -u postgres createdb --owner tg_app terminal_guardian
+cp .env.example ~/.config/terminal-guardian/.env && chmod 600 ~/.config/terminal-guardian/.env
+# edit TG_DB_USER / TG_DB_PASSWORD in that file, then:
+tg db check && tg db migrate
+```
+
+In `auto` mode, tasks created offline in SQLite are synced to PostgreSQL automatically when it is back (`tg db sync` forces it).
+
+### 4. Optional: background alerts
+
+```bash
+tg alerts enable      # systemd user timer: checks every 5 minutes
+```
+
+### Uninstall
+
+```bash
+./uninstall.sh            # removes the app; keeps your data and config
+./uninstall.sh --purge    # also deletes data and config
+```
 
 ## Quick start
 
 ```bash
-make check-deps          # see what is installed
-./bin/tg --help          # try it from the repo
-make install             # installs to ~/.local/lib/terminal-guardian, command ~/.local/bin/tg
-tg alerts enable         # optional: background checks every 5 minutes
-```
-
-### Common commands
-
-```bash
-tg                                              # interactive dashboard
+tg                                              # open the dashboard
 tg task add "Finish OS lab" -p high -c Study --deadline tomorrow -e 60
 tg task today                                   # what is due today
 tg task start 12                                # mark in progress
 tg focus start --task 12 --minutes 50 --watch   # focus with a live countdown
 tg reminder add --at "today 17:00" --task 12    # desktop reminder
+tg calendar                                     # this month's deadlines
 tg system status                                # CPU, memory, disk overview
 tg report weekly                                # 7-day productivity summary
 tg ai plan                                      # local AI plans the rest of your day
+tg ai unload                                    # free the RAM used by the AI model
 ```
 
-### Dashboard keys
+Run `tg --help` or `tg <command> --help` for every option.
+
+## Features
+
+### Dashboard (`tg`)
+
+A full-screen, keyboard-driven TUI with nine screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
+
+### Tasks and categories (`tg task`, `tg category`)
+
+`add`, `list`, `today`, `show`, `update`, `start`, `complete`, `reopen`, `delete`, `overdue`. Each task has a priority (`low` … `critical`), an optional category, an estimate and a deadline. Deadlines accept `2026-12-01` (end of that day), `2026-12-01T18:00`, `"today 17:00"`, `tomorrow`, `+2h` or `+3d`.
+
+### Focus sessions (`tg focus`)
+
+`start`, `status`, `watch` (live countdown), `pause`, `resume`, `stop`, `history`. Sessions are saved, so a timer started in the CLI shows up in the dashboard (and the reverse), and it keeps running after you close either one.
+
+### Calendar (`tg calendar`, screen `7`)
+
+A month view of task deadlines. Days are marked `•` (due), `!` (overdue) or `✓` (all done), and today is underlined.
+
+```bash
+tg calendar                     # this month
+tg calendar next                # next month (also: prev, +2, -1)
+tg calendar 2027-01             # a specific month
+tg calendar --day 2026-12-24    # tasks due on one day
+tg calendar --week-start mon    # sun (default), mon or sat
+```
+
+In the dashboard, `h`/`l` moves by day, `j`/`k` by week, `[`/`]` by month, `t` jumps to today and `a` adds a task due on the selected day.
+
+### Reminders (`tg reminder`)
+
+Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`.
+
+### System monitor (`tg system`)
+
+`status`, `cpu`, `memory`, `disk`, `network` (live throughput) and `processes`. Add `--json` for scripting.
+
+### Alerts (`tg alerts`)
+
+`check` evaluates CPU, memory and disk thresholds (with a cooldown), overdue and upcoming deadlines, due reminders and finished focus sessions, then sends `notify-send` desktop notifications. Also `history`, `ack`, `test`, `config`, and `enable`/`disable` for the systemd timer.
+
+### Reports (`tg report`)
+
+`daily` and `weekly` summaries: completed tasks, focus time (with a 7-day chart), categories, alerts and system load.
+
+### Database (`tg db`)
+
+`check`, `migrate`, `sync`, `status`. In `auto` mode Terminal Guardian uses PostgreSQL when it is reachable and otherwise falls back to SQLite (`~/.local/share/terminal-guardian/terminal_guardian.db`). It applies pending migrations automatically and syncs offline changes back, including edits and deletions.
+
+## Local AI with Ollama
+
+`tg ai` talks to [Ollama](https://ollama.com) on your own machine. Your task data never leaves it, and model output is only displayed, never executed.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `tg ai chat` | Interactive chat (`/help` inside for commands) |
+| `tg ai ask "<question>"` | One question, answered with your task list as context |
+| `tg ai plan` | Suggests a plan for the rest of today |
+| `tg ai breakdown <id>` | Breaks a task into small, time-boxed steps |
+| `tg ai review [days]` | Reviews completed tasks and focus history |
+| `tg ai explain-system` | Explains current system metrics in plain language |
+| `tg ai models` | Lists installed models (`●` = loaded in RAM) |
+| `tg ai ps` | Shows loaded models, their RAM use and when they unload |
+| `tg ai load [model] [--keep 30m]` | Loads a model into RAM now |
+| `tg ai unload [model]` (alias `stop`) | Frees the RAM right away |
+| `tg ai use <model>` | Sets and saves the default model |
+| `tg ai server start\|stop\|restart\|status` | Controls the Ollama server (uses `sudo` for the system service) |
+
+### Choosing a model
+
+```bash
+ollama pull qwen2.5-coder:7b     # ~4.7 GB RAM: fast, great for code questions
+ollama pull gemma3:12b           # ~8.2 GB RAM: better for planning and plain-language answers
+tg ai use qwen2.5-coder:7b       # make it the default
+```
+
+Pick a model whose size leaves room for your browser and other apps. On a 16 GB machine, a 7B model is the comfortable choice; a 12B model works if you close heavy apps first.
+
+### Keeping RAM free
+
+A model only uses RAM while it is loaded. Ollama loads it on your first question and keeps it for `TG_OLLAMA_KEEP_ALIVE` (default `5m`) after the last request.
+
+- **Free it now:** `tg ai unload`, or press `U` on the dashboard or the AI screen.
+- **Free it sooner automatically:** set `TG_OLLAMA_KEEP_ALIVE="1m"` in your config (`0` unloads right after each answer).
+- **Keep it warm** for a study session: `tg ai load --keep 1h`.
+- **Stop the whole server:** `tg ai server stop`. It uses very little RAM without a model, so this is rarely needed.
+
+## Dashboard keys
 
 | Key | Action |
 | --- | --- |
-| `1`–`6`, `A`, `?` | Dashboard, Tasks, Focus, System, AI, Reports, Alerts, Help |
+| `1`–`7`, `A`, `?` | Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts, Help |
 | `Tab` / `Shift+Tab` | Next / previous screen |
-| `j`/`k` or arrows, `g`/`G` | Move selection, first/last |
+| `j`/`k` or arrows, `g`/`G` | Move selection, first / last |
 | `x` / `Enter` | Complete or reopen the selected task |
 | `i` | Mark the selected task in progress |
 | `a` / `e` / `d` | Add, edit, delete (delete asks for confirmation) |
 | `v` / `/` | All vs. active tasks / search (Tasks screen) |
 | `Space` / `S` | Start-pause-resume / stop the focus timer |
 | `+` / `-`, `t` | Change the next session's length, choose its task (Focus screen) |
+| `h`/`l`, `j`/`k`, `[`/`]`, `t`, `a` | Day, week, month, today, add a task on that day (Calendar screen) |
 | `p` / `P` | Ask the local AI / plan my day (AI screen) |
+| `m`, `L` / `U` | Switch default model, load / unload it (AI screen; `U` also on the Dashboard) |
 | `c`, `k` | Run an alert check, acknowledge all alerts (Alerts screen) |
-| `:` | Command mode: `:task add <title>`, `:task done 3`, `:focus start 25`, `:q` |
-| `q` / `Esc` | Back to the dashboard (quit from the dashboard) |
-| `Q` / `Ctrl+C` | Quit |
+| `T` | Next color theme (saved) |
+| `r` | Refresh now |
+| `:` | Command mode (see below) |
+| `q` / `Esc` | Back to the Dashboard (quits from the Dashboard) |
+| `Q` / `Ctrl+C` | Quit (a running focus session keeps going in the background) |
+
+**Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:calendar [YYYY-MM|today]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
 
 ## Configuration
 
@@ -69,7 +264,7 @@ Settings are resolved in this order (highest first):
 3. The config file `~/.config/terminal-guardian/config`, or one passed with `--config <path>`. See [`config/config.example`](config/config.example).
 4. Built-in defaults
 
-Config files are parsed as plain `KEY=value` lines and are never `source`d or `eval`'d.
+Config files are parsed as plain `KEY=value` lines (comments after a value are allowed) and are never `source`d or `eval`'d. Keep them at mode `600`.
 
 | Key | Default | Purpose |
 | --- | --- | --- |
@@ -80,17 +275,73 @@ Config files are parsed as plain `KEY=value` lines and are never `source`d or `e
 | `TG_ALERT_COOLDOWN_MINUTES` | `30` | Minimum gap between repeated alerts |
 | `TG_DEADLINE_WARN_HOURS` | `2` | Warn this long before a task is due |
 | `TG_FOCUS_MINUTES` / `TG_BREAK_MINUTES` | `50` / `10` | Focus session and break length |
-| `TG_OLLAMA_HOST` / `TG_OLLAMA_MODEL` | `http://127.0.0.1:11434` / first installed | Local AI |
+| `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
+| `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
+| `TG_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only unless `TG_OLLAMA_ALLOW_REMOTE=true`) |
+| `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `qwen2.5-coder:7b`. If it is not installed, the first installed model is used with a warning |
+| `TG_OLLAMA_KEEP_ALIVE` | `5m` | How long a model stays in RAM after a request (`1m`, `0` = right away, `-1` = keep) |
+| `TG_OLLAMA_TIMEOUT` | `120` | Seconds to wait for an AI answer |
 | `TG_NOTIFICATION_ENABLED` | `true` | Desktop notifications |
+
+Environment-only display options: `TG_UI_COLOR=always|never` (or `NO_COLOR=1`), and `TG_UI_MUTED_COLOR` / `TG_UI_BORDER_COLOR` (256-color index) to tune secondary text and borders.
+
+## Troubleshooting
+
+<details>
+<summary><code>tg: command not found</code></summary>
+
+`make install` puts the command in `~/.local/bin`. Add it to your `PATH`:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # or ~/.bashrc
+exec $SHELL
+```
+
+</details>
+
+<details>
+<summary>The header shows <code>● Offline</code> or "Database unavailable"</summary>
+
+Run `tg db check`. In `auto` mode Terminal Guardian should fall back to SQLite, so check that `sqlite3` is installed. To force SQLite: `TG_DB_BACKEND=sqlite tg`. For PostgreSQL, check the credentials in your `.env` and that the server is running (`systemctl status postgresql`).
+
+</details>
+
+<details>
+<summary>AI says "Ollama is not reachable" / "server offline"</summary>
+
+Start the server with `tg ai server start` (or `ollama serve`), then check with `tg ai server status`. Make sure a model is installed: `tg ai models`, or `ollama pull qwen2.5-coder:7b`.
+
+</details>
+
+<details>
+<summary>My RAM is full after using the AI</summary>
+
+The model stays loaded for `TG_OLLAMA_KEEP_ALIVE` (default 5 minutes). Free it right away with `tg ai unload` (or `U` in the dashboard), and see [Keeping RAM free](#keeping-ram-free).
+
+</details>
+
+<details>
+<summary>Colors look wrong or text is hard to read</summary>
+
+Try another theme with `T` or `:theme mono`. Your terminal should support 256 colors (`echo $TERM` shows e.g. `xterm-256color`). `TG_UI_MUTED_COLOR=252 tg` makes secondary text brighter.
+
+</details>
+
+<details>
+<summary>Desktop notifications do not appear</summary>
+
+Install `notify-send` (`libnotify` on Arch, `libnotify-bin` on Ubuntu), then test with `tg alerts test`. Check that `TG_NOTIFICATION_ENABLED` is `true`.
+
+</details>
 
 ## Project structure
 
 ```text
-Universe/
+Terminal_Guardian/
 ├── bin/tg                      # CLI entry point and command router
 ├── src/
 │   ├── core/                   # Config, logging, utils, validation, database (PostgreSQL + SQLite)
-│   ├── productivity/           # Tasks, categories, focus sessions, reminders
+│   ├── productivity/           # Tasks, categories, focus sessions, reminders, calendar
 │   ├── monitor/                # CPU, memory, disk, network, processes
 │   ├── alerts/                 # Rules, checker, desktop notifications
 │   ├── ai/                     # Ollama client, prompts, context, assistant
@@ -102,15 +353,10 @@ Universe/
 ├── config/config.example       # Example user config
 ├── systemd/                    # User service + timer for `tg alerts check`
 ├── tests/                      # Bats test suites (isolated, never touch your real DB)
+├── .github/workflows/ci.yml    # CI: syntax, ShellCheck, Bats
 ├── install.sh / uninstall.sh   # User-level install; uninstall keeps your data unless --purge
 └── Makefile                    # lint, syntax, test, check-deps, install
 ```
-
-## Dependencies
-
-- **Required**: `bash` 4.3+, `sqlite3` and/or `psql`, GNU coreutils (`date -d`)
-- **Recommended**: `jq` and `curl` (AI assistant), `notify-send` (desktop notifications), `systemd` (background timer)
-- **Optional**: `ollama` (local AI), `shellcheck` (linting), `bats` (tests)
 
 ## Development
 
@@ -118,8 +364,15 @@ Universe/
 make syntax     # bash -n on every script
 make lint       # ShellCheck
 make test       # Bats suite (uses a temporary SQLite DB; .env is ignored)
+make check-deps # required and optional tools
 ```
+
+Dev tools on Arch Linux: `sudo pacman -S shellcheck bats`. On Ubuntu: `sudo apt install shellcheck bats`.
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the syntax check, ShellCheck (warnings and errors) and the Bats suite on every push to `main` and on pull requests.
+
+**Requirements:** `bash` 4.3+, `sqlite3` and/or `psql`, GNU coreutils. Recommended: `jq` and `curl` (AI), `notify-send` (notifications), `systemd` (background timer). Optional: `ollama`, `shellcheck`, `bats`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

@@ -17,10 +17,19 @@ Subcommands:
   breakdown <id>  Break a task into smaller, time-boxed steps
   review [days]   Review completed tasks and focus history (default: 7 days)
   explain-system  Explain current system metrics in plain language
-  models          List installed Ollama models
+  models          List installed Ollama models (● = loaded in RAM)
+
+Model memory (RAM):
+  ps              Show models loaded in memory and how much RAM they use
+  load [model]    Load a model into RAM now (default: configured model)
+                  --keep <dur>  how long to keep it loaded (default 5m, e.g. 30m, 1h, -1 = forever)
+  unload [model]  Free RAM now: unload one model, or all loaded models (alias: stop)
+  use <model>     Set the default model and save it to your config
+  server <start|stop|restart|status>
+                  Control the Ollama server itself (uses sudo for the system service)
 
 Configuration: TG_OLLAMA_HOST (default http://127.0.0.1:11434), TG_OLLAMA_MODEL
-(default: first installed model), TG_OLLAMA_TIMEOUT (seconds).
+(default: first installed model), TG_OLLAMA_TIMEOUT (seconds), TG_OLLAMA_KEEP_ALIVE.
 Everything runs locally; model output is only displayed, never executed.
 EOF
 }
@@ -127,6 +136,106 @@ Priority: $prio | Status: $status | Deadline: $dl | Estimate: $est minutes"
     _tg_ai_one_shot "$(tg_ai_prompt_breakdown "$ctx")"
 }
 
+# Model listing and RAM management: models, ps, load, unload|stop, use.
+_tg_ai_model_cmd() {
+    local subcmd="$1"
+    shift
+    local installed loaded name size until
+    installed="$(tg_ollama_list_models)"
+    loaded="$(tg_ollama_loaded)"
+
+    case "$subcmd" in
+        models)
+            if [[ -z "$installed" ]]; then
+                printf 'No models installed. Try: ollama pull llama3.2\n'
+                return 0
+            fi
+            local mark extra
+            while IFS= read -r name; do
+                mark="○"; extra=""
+                if grep -q "^${name//./\\.}"$'\t' <<< "$loaded"; then
+                    mark="●"; extra=" (loaded)"
+                fi
+                [[ "$name" == "${TG_OLLAMA_MODEL:-}" ]] && extra+=" [default]"
+                printf '  %s %s%s\n' "$mark" "$name" "$extra"
+            done <<< "$installed"
+            printf 'Default: %s\n' "${TG_OLLAMA_MODEL:-(auto: first installed)}"
+            ;;
+        ps)
+            if [[ -z "$loaded" ]]; then
+                printf 'No model is loaded in memory.\n'
+                return 0
+            fi
+            printf '%-28s %10s  %s\n' "MODEL" "RAM" "UNLOADS AT"
+            while IFS=$'\t' read -r name size until; do
+                [[ -z "$name" ]] && continue
+                local when="-"
+                [[ -n "$until" ]] && when="$(date -d "$until" '+%H:%M:%S' 2>/dev/null || printf '%s' "$until")"
+                printf '%-28s %10s  %s\n' "$name" "$(_tg_ollama_human_size "$size")" "$when"
+            done <<< "$loaded"
+            ;;
+        load)
+            local model="" keep=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --keep|-k)
+                        [[ $# -ge 2 && "$2" =~ ^(-1|0|[0-9]+[smh]?)$ ]] || {
+                            tg_log_error "--keep expects a duration like 10m, 1h or -1"
+                            return "$TG_EXIT_USAGE"
+                        }
+                        keep="$2"; shift 2 ;;
+                    -*) tg_log_error "Unknown option for ai load: $1"; return "$TG_EXIT_USAGE" ;;
+                    *)  model="$1"; shift ;;
+                esac
+            done
+            if [[ -z "$model" ]]; then
+                tg_ollama_pick_model || return $?
+                model="$TG_AI_MODEL"
+            elif ! grep -qxF -e "$model" -e "${model}:latest" <<< "$installed"; then
+                tg_log_error "Model '$model' is not installed. Installed: $(tr '\n' ' ' <<< "$installed")"
+                return "$TG_EXIT_VALIDATION"
+            fi
+            printf 'Loading %s into memory...\n' "$model"
+            if ! tg_ollama_load "$model" "$keep"; then
+                tg_log_error "Ollama could not load '$model'."
+                return "$TG_EXIT_ERROR"
+            fi
+            _tg_ai_model_cmd ps
+            ;;
+        unload|stop)
+            if [[ $# -gt 0 && "$1" != "--all" ]]; then
+                if tg_ollama_unload "$1"; then
+                    printf 'Unloaded %s; its RAM is free.\n' "$1"
+                else
+                    tg_log_error "Could not unload '$1'."
+                    return "$TG_EXIT_ERROR"
+                fi
+                return 0
+            fi
+            if [[ -z "$loaded" ]]; then
+                printf 'No model is loaded in memory; nothing to free.\n'
+                return 0
+            fi
+            local freed
+            freed="$(tg_ollama_unload_all)" || tg_log_warn "Some models could not be unloaded."
+            [[ -n "$freed" ]] && printf 'Unloaded: %s\n' "$(tr '\n' ' ' <<< "$freed")"
+            ;;
+        use)
+            local model="${1:-}"
+            if [[ -z "$model" ]]; then
+                tg_log_error "Usage: tg ai use <model>   (installed: $(tr '\n' ' ' <<< "$installed"))"
+                return "$TG_EXIT_USAGE"
+            fi
+            if ! grep -qxF -e "$model" -e "${model}:latest" <<< "$installed"; then
+                tg_log_error "Model '$model' is not installed. Installed: $(tr '\n' ' ' <<< "$installed")"
+                return "$TG_EXIT_VALIDATION"
+            fi
+            tg_config_set_value TG_OLLAMA_MODEL "$model" || return $?
+            printf 'Default model set to %s (saved in %s).\n' "$model" "$TG_CONFIG_FILE"
+            ;;
+    esac
+}
+
 tg_ai_cmd() {
     local subcmd="${1:-help}"
     shift || true
@@ -136,7 +245,13 @@ tg_ai_cmd() {
             tg_ai_usage
             return 0
             ;;
-        chat|ask|plan|breakdown|review|explain-system|models) ;;
+        chat|ask|plan|breakdown|review|explain-system|models|ps|load|unload|stop|use) ;;
+        server)
+            tg_require_cmd curl || return $?
+            tg_ollama_check_host || return $?
+            tg_ollama_server "$@"
+            return $?
+            ;;
         *)
             tg_log_error "Unknown ai subcommand: $subcmd"
             tg_ai_usage >&2
@@ -145,17 +260,12 @@ tg_ai_cmd() {
     esac
 
     tg_ollama_require || return $?
-    if [[ "$subcmd" == "models" ]]; then
-        local models
-        models="$(tg_ollama_list_models)"
-        if [[ -z "$models" ]]; then
-            printf 'No models installed. Try: ollama pull llama3.2\n'
-        else
-            printf '%s\n' "$models" | sed "s/^/  /"
-            printf 'Configured: %s\n' "${TG_OLLAMA_MODEL:-(auto: first installed)}"
-        fi
-        return 0
-    fi
+    case "$subcmd" in
+        models|ps|load|unload|stop|use)
+            _tg_ai_model_cmd "$subcmd" "$@"
+            return $?
+            ;;
+    esac
     tg_ollama_pick_model || return $?
     case "$subcmd" in
         chat|ask|plan|breakdown|review) tg_db_resolve_backend || return $? ;;

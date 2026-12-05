@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Syntax, lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Dhaka
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck bats sqlite3 jq curl
+          shellcheck --version | head -2
+          bats --version
+
+      - name: Syntax (bash -n)
+        run: make syntax
+
+      - name: ShellCheck (warnings and errors)
+        # .shellcheckrc enables every optional style check for local use;
+        # CI fails on real warnings/errors only.
+        run: shellcheck -x -S warning bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash
+
+      - name: Tests (bats)
+        run: make test

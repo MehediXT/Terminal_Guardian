@@ -21,10 +21,15 @@ TG_DEADLINE_WARN_HOURS="2"
 TG_FOCUS_MINUTES="50"
 TG_BREAK_MINUTES="10"
 
+TG_CALENDAR_WEEK_START="sun"   # first calendar column: sun, mon or sat
+
 TG_OLLAMA_HOST="http://127.0.0.1:11434"
-TG_OLLAMA_MODEL=""            # empty = first installed model
+TG_OLLAMA_MODEL=""            # e.g. qwen2.5-coder:7b or gemma3:12b (see 'ollama list'); empty = first installed
 TG_OLLAMA_TIMEOUT="120"
 TG_OLLAMA_ALLOW_REMOTE="false" # keep AI traffic on this machine
+TG_OLLAMA_KEEP_ALIVE="5m"      # RAM is freed this long after the last AI request (e.g. 1m, 0 = right away)
+
+TG_UI_THEME="default"          # dashboard theme: default, nord, gruvbox, mono
 
 TG_NOTIFICATION_ENABLED="true"
 TG_LOG_LEVEL="info"

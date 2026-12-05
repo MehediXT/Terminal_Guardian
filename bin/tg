@@ -49,6 +49,7 @@ Commands:
   alerts                Alerts (list, config, check, history, ack, test, enable, disable)
   ai                    Local Ollama assistant (chat, ask, plan, breakdown, review, explain-system, models)
   report                Reports (daily, weekly)
+  calendar              Month calendar of task deadlines (tg calendar [YYYY-MM|next|prev] [--day DATE])
   db                    Database (check, migrate, sync, status)
   help                  Show help for Terminal Guardian or a specific command
 
@@ -60,6 +61,7 @@ Examples:
   tg reminder add --at "today 17:00" --task 12
   tg system status
   tg report weekly
+  tg calendar next
 EOF
 }
 
@@ -153,6 +155,7 @@ tg_route_command() {
         dashboard|dash)
             tg_load_module "alerts/notifications.sh"
             tg_load_module "productivity/focus.sh"
+            tg_load_module "productivity/calendar.sh"
             tg_dashboard_cmd "$@"
             ;;
         task)
@@ -199,6 +202,10 @@ tg_route_command() {
             tg_load_module "reports/daily.sh"
             tg_load_module "reports/weekly.sh"
             tg_report_cmd "$@"
+            ;;
+        calendar|cal)
+            tg_load_module "productivity/calendar.sh"
+            tg_calendar_cmd "$@"
             ;;
         db)
             tg_db_cmd "$@"

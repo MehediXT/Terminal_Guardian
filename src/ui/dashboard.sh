@@ -20,41 +20,92 @@ _tg_ui_color_index() {
     fi
 }
 
+# Themes: default, nord, gruvbox, mono (TG_UI_THEME). Each sets 256-color
+# indices for the semantic slots below; mono uses only bold/reverse video.
+_TG_UI_THEMES=(default nord gruvbox mono)
+
 _tg_ui_init_colors() {
+    local use_color="false"
     if [[ "${TG_UI_COLOR:-auto}" == "always" ]] || [[ "${TG_UI_COLOR:-auto}" != "never" && -t 1 && -z "${NO_COLOR:-}" ]]; then
-        _UI_RST=$'\033[0m'
-        _UI_BOLD=$'\033[1m'
-        # Secondary text uses an explicit light grey instead of SGR 2 (faint):
-        # faint text and bright-black (90) vanish on dark or transparent
-        # terminal backgrounds. Override with TG_UI_MUTED_COLOR /
-        # TG_UI_BORDER_COLOR (256-color index).
-        _UI_DIM=$'\033[38;5;'"$(_tg_ui_color_index "${TG_UI_MUTED_COLOR:-}" 250)"'m'
-        _UI_STRIKE=$'\033[9m'
-        _UI_GREEN=$'\033[1;32m'
-        _UI_GREEN_SOFT=$'\033[0;32m'
-        _UI_CYAN=$'\033[1;36m'
-        _UI_YELLOW=$'\033[1;33m'
-        _UI_RED=$'\033[1;31m'
-        _UI_BLUE=$'\033[1;34m'
-        _UI_WHITE=$'\033[1;37m'
-        _UI_BORDER=$'\033[0;38;5;'"$(_tg_ui_color_index "${TG_UI_BORDER_COLOR:-}" 246)"'m'
-        _UI_ACTIVE_BG=$'\033[42;30;1m'
-        _UI_SEL_BG=$'\033[48;5;236m'
+        use_color="true"
+    fi
+
+    _UI_RST="" _UI_BOLD="" _UI_DIM="" _UI_STRIKE="" _UI_GREEN="" _UI_GREEN_SOFT=""
+    _UI_CYAN="" _UI_YELLOW="" _UI_RED="" _UI_BLUE="" _UI_WHITE="" _UI_BORDER=""
+    _UI_ACTIVE_BG="" _UI_SEL_BG="" _UI_ACCENT="" _UI_ACCENT_BG="" _UI_KEY="" _UI_TITLE=""
+    [[ "$use_color" == "true" ]] || return 0
+
+    _UI_RST=$'\033[0m'
+    _UI_BOLD=$'\033[1m'
+    _UI_STRIKE=$'\033[9m'
+
+    local theme="${TG_UI_THEME:-default}"
+    if [[ "$theme" == "mono" ]]; then
+        _UI_DIM=$'\033[2m'
+        _UI_GREEN=$'\033[1m'; _UI_GREEN_SOFT=""; _UI_CYAN=$'\033[1m'; _UI_YELLOW=$'\033[1m'
+        _UI_RED=$'\033[1;4m'; _UI_BLUE=""; _UI_WHITE=$'\033[1m'; _UI_BORDER=""
+        _UI_ACCENT=$'\033[1m'; _UI_ACCENT_BG=$'\033[7;1m'; _UI_ACTIVE_BG=$'\033[7;1m'
+        _UI_SEL_BG=$'\033[7m'; _UI_KEY=$'\033[1m'; _UI_TITLE=$'\033[1m'
+        return 0
+    fi
+
+    # accent ok info warn err blue text muted border sel_bg on_accent
+    local -a pal
+    case "$theme" in
+        nord)    pal=(110 108 109 222 174 111 255 253 60 237 236) ;;
+        gruvbox) pal=(214 142 108 214 167 109 223 246 239 237 235) ;;
+        *)       pal=(114 114 80 221 203 75 255 250 242 237 235) ;;
+    esac
+    local muted border
+    muted="$(_tg_ui_color_index "${TG_UI_MUTED_COLOR:-}" "${pal[7]}")"
+    border="$(_tg_ui_color_index "${TG_UI_BORDER_COLOR:-}" "${pal[8]}")"
+
+    _UI_ACCENT=$'\033[1;38;5;'"${pal[0]}m"
+    _UI_TITLE=$'\033[1;38;5;'"${pal[0]}m"
+    _UI_GREEN=$'\033[1;38;5;'"${pal[1]}m"
+    _UI_GREEN_SOFT=$'\033[0;38;5;'"${pal[1]}m"
+    _UI_CYAN=$'\033[1;38;5;'"${pal[2]}m"
+    _UI_YELLOW=$'\033[1;38;5;'"${pal[3]}m"
+    _UI_RED=$'\033[1;38;5;'"${pal[4]}m"
+    _UI_BLUE=$'\033[1;38;5;'"${pal[5]}m"
+    _UI_WHITE=$'\033[1;38;5;'"${pal[6]}m"
+    # Secondary text uses an explicit light grey instead of SGR 2 (faint),
+    # which vanishes on dark or transparent terminal backgrounds.
+    _UI_DIM=$'\033[0;38;5;'"${muted}m"
+    _UI_BORDER=$'\033[0;38;5;'"${border}m"
+    _UI_SEL_BG=$'\033[48;5;'"${pal[9]}m"
+    _UI_ACCENT_BG=$'\033[1;38;5;'"${pal[10]}"';48;5;'"${pal[0]}m"
+    _UI_ACTIVE_BG="$_UI_ACCENT_BG"
+    _UI_KEY=$'\033[1;38;5;'"${pal[0]}m"
+}
+
+# Keep the calendar module's colors in step with the dashboard theme.
+_tg_ui_sync_cal_colors() {
+    declare -F _tg_cal_colors >/dev/null 2>&1 || return 0
+    if [[ -z "$_UI_RST" ]]; then
+        _tg_cal_colors off
+        return 0
+    fi
+    _CAL_RST="$_UI_RST"; _CAL_BOLD="$_UI_BOLD"; _CAL_DIM="$_UI_DIM"
+    _CAL_SEL="$_UI_ACCENT_BG"; _CAL_TODAY=$'\033[1;4m'"${_UI_GREEN}"
+    _CAL_RED="$_UI_RED"; _CAL_YEL="$_UI_YELLOW"; _CAL_GRN="$_UI_GREEN_SOFT"; _CAL_HEAD="$_UI_TITLE"
+}
+
+# Switch theme for this session and save it: _tg_ui_set_theme <name>
+_tg_ui_set_theme() {
+    local name="$1" t ok="false"
+    for t in "${_TG_UI_THEMES[@]}"; do [[ "$t" == "$name" ]] && ok="true"; done
+    if [[ "$ok" != "true" ]]; then
+        _UI_STATUS_MSG="Unknown theme '${name}'. Themes: ${_TG_UI_THEMES[*]}"
+        return 1
+    fi
+    TG_UI_THEME="$name"
+    _tg_ui_init_colors
+    _tg_ui_sync_cal_colors
+    if declare -F tg_config_set_value >/dev/null 2>&1 && tg_config_set_value TG_UI_THEME "$name" 2>/dev/null; then
+        _UI_STATUS_MSG="Theme: ${name} (saved)"
     else
-        _UI_RST=""
-        _UI_BOLD=""
-        _UI_DIM=""
-        _UI_STRIKE=""
-        _UI_GREEN=""
-        _UI_GREEN_SOFT=""
-        _UI_CYAN=""
-        _UI_YELLOW=""
-        _UI_RED=""
-        _UI_BLUE=""
-        _UI_WHITE=""
-        _UI_BORDER=""
-        _UI_ACTIVE_BG=""
-        _UI_SEL_BG=""
+        _UI_STATUS_MSG="Theme: ${name}"
     fi
 }
 
@@ -95,36 +146,132 @@ _tg_ui_repeat_char() {
     local ch="$1"
     local count="$2"
     (( count <= 0 )) && return 0
-    local out=""
-    local i
-    for (( i = 0; i < count; i++ )); do
-        out+="$ch"
-    done
+    local out
+    _tg_ui_rulev out "$ch" "$count"
     printf '%s' "$out"
 }
 
-_tg_ui_bar() {
-    local pct="$1"
-    local bar_width="${2:-12}"
-    local clamped="$pct"
-    (( clamped < 0 )) && clamped=0
-    (( clamped > 100 )) && clamped=100
+# In-process variants of the helpers above: they assign to the variable named
+# by $1 instead of printing, so hot render paths avoid one $(...) subshell
+# (fork) per call. The full frame used to fork hundreds of times, which made
+# held-down keys queue up and the selection "jump" after release.
+_tg_ui_padv() {
+    local -n _pv_out=$1
+    local _pv_text="$2" _pv_width="$3" _pv_plain="$2" _pv_len
+    while [[ "$_pv_plain" =~ $'\033'\[[0-9\;]*m ]]; do
+        _pv_plain="${_pv_plain//"${BASH_REMATCH[0]}"/}"
+    done
+    _pv_len=$(( _pv_width - ${#_pv_plain} ))
+    if (( _pv_len < 0 )); then
+        # Too wide: never let a line push the border out. Drop its colors
+        # and cut it to the column width.
+        _tg_ui_truncv _pv_out "$_pv_plain" "$_pv_width"
+        return 0
+    fi
+    printf -v _pv_out '%s%*s' "$_pv_text" "$_pv_len" ""
+}
 
-    local filled=$(( (clamped * bar_width + 50) / 100 ))
+_tg_ui_truncv() {
+    local -n _tv_out=$1
+    local _tv_text="$2" _tv_max="$3"
+    if (( _tv_max <= 0 )); then
+        _tv_out=""
+    elif (( ${#_tv_text} <= _tv_max )); then
+        _tv_out="$_tv_text"
+    elif (( _tv_max == 1 )); then
+        _tv_out="…"
+    else
+        _tv_out="${_tv_text:0:$((_tv_max - 1))}…"
+    fi
+}
+
+# Cached horizontal rules: _tg_ui_rulev <var> <char> <count>
+declare -gA _UI_RULE_CACHE=()
+_tg_ui_rulev() {
+    local -n _rv_out=$1
+    local _rv_key="$2:$3"
+    if [[ -z "${_UI_RULE_CACHE[$_rv_key]+x}" ]]; then
+        local _rv_s="" _rv_i
+        for (( _rv_i = 0; _rv_i < $3; _rv_i++ )); do _rv_s+="$2"; done
+        _UI_RULE_CACHE[$_rv_key]="$_rv_s"
+    fi
+    _rv_out="${_UI_RULE_CACHE[$_rv_key]}"
+}
+
+# Progress bar colored by threshold: _tg_ui_barv <var> <pct> [width]
+_tg_ui_barv() {
+    local -n _bar_out=$1
+    local pct="${2:-0}" bar_width="${3:-12}"
+    [[ "$pct" =~ ^-?[0-9]+$ ]] || pct=0
+    (( pct < 0 )) && pct=0
+    (( pct > 100 )) && pct=100
+    local filled=$(( (pct * bar_width + 50) / 100 ))
     (( filled > bar_width )) && filled="$bar_width"
     local empty=$(( bar_width - filled ))
-
-    local bar_color="$_UI_GREEN"
-    if (( clamped >= 85 )); then
+    local bar_color="$_UI_GREEN_SOFT"
+    if (( pct >= 85 )); then
         bar_color="$_UI_RED"
-    elif (( clamped >= 60 )); then
+    elif (( pct >= 60 )); then
         bar_color="$_UI_YELLOW"
     fi
+    local fill_str="" empty_str=""
+    (( filled > 0 )) && _tg_ui_rulev fill_str "█" "$filled"
+    (( empty > 0 )) && _tg_ui_rulev empty_str "░" "$empty"
+    _bar_out="${bar_color}${fill_str}${_UI_BORDER}${empty_str}${_UI_RST}"
+}
 
-    local fill_str empty_str
-    fill_str="$(_tg_ui_repeat_char "█" "$filled")"
-    empty_str="$(_tg_ui_repeat_char "░" "$empty")"
-    printf '%s%s%s%s%s' "$bar_color" "$fill_str" "$_UI_BORDER" "$empty_str" "$_UI_RST"
+_tg_ui_bar() {
+    local b
+    _tg_ui_barv b "$1" "${2:-12}"
+    printf '%s' "$b"
+}
+
+# A horizontal border segment of exactly <width> columns, optionally carrying
+# a title: "─╴Title  extra╶──────". Title may contain colors.
+#   _tg_ui_titled_segv <var> <width> [title]
+_tg_ui_titled_segv() {
+    local -n _ts_out=$1
+    local width="$2" title="${3:-}"
+    local rule
+    if [[ -z "$title" ]] || (( width < 8 )); then
+        _tg_ui_rulev rule "─" "$width"
+        _ts_out="${_UI_BORDER}${rule}${_UI_RST}"
+        return 0
+    fi
+    local plain="$title"
+    while [[ "$plain" =~ $'\033'\[[0-9\;]*m ]]; do
+        plain="${plain//"${BASH_REMATCH[0]}"/}"
+    done
+    local max_t=$(( width - 5 ))
+    if (( ${#plain} > max_t )); then
+        _tg_ui_truncv plain "$plain" "$max_t"
+        title="${_UI_TITLE}${plain}"
+    fi
+    local rest=$(( width - ${#plain} - 3 ))
+    (( rest < 0 )) && rest=0
+    _tg_ui_rulev rule "─" "$rest"
+    _ts_out="${_UI_BORDER}─╴${_UI_RST}${_UI_TITLE}${title}${_UI_RST}${_UI_BORDER}╶${rule}${_UI_RST}"
+}
+
+# Render "key label|key label|..." as colored key hints that fit <width>.
+#   _tg_ui_hintv <var> <hints> <width>
+_tg_ui_hintv() {
+    local -n _hv_out=$1
+    local hints="$2" width="$3"
+    local IFS='|' item key label piece plain_len=0 sep=""
+    _hv_out=""
+    for item in $hints; do
+        key="${item%% *}"
+        label=""
+        [[ "$item" == *" "* ]] && label="${item#* }"
+        local add_len=$(( ${#sep} + ${#key} + (${#label} > 0 ? ${#label} + 1 : 0) ))
+        (( plain_len + add_len > width )) && break
+        piece="${sep}${_UI_KEY}${key}${_UI_RST}"
+        [[ -n "$label" ]] && piece+=" ${_UI_DIM}${label}${_UI_RST}"
+        _hv_out+="$piece"
+        plain_len=$(( plain_len + add_len ))
+        sep="  "
+    done
 }
 
 _tg_ui_format_rate_bps() {
@@ -682,149 +829,143 @@ _tg_ui_format_priority_badge() {
     esac
 }
 
-_tg_ui_render_box_line() {
-    local left="$1"
-    local right="$2"
-    local lw="$3"
-    local rw="$4"
-    printf '%s│%s %s %s│%s %s %s│%s\033[K\n' \
-        "$_UI_BORDER" "$_UI_RST" \
-        "$(_tg_ui_pad_visible "$left" "$lw")" \
-        "$_UI_BORDER" "$_UI_RST" \
-        "$(_tg_ui_pad_visible "$right" "$rw")" \
-        "$_UI_BORDER" "$_UI_RST"
+_tg_ui_priority_badgev() {
+    local -n _bv_out=$1
+    case "$2" in
+        critical) _bv_out="${_UI_RED}Crit${_UI_RST}" ;;
+        high)     _bv_out="${_UI_RED}High${_UI_RST}" ;;
+        medium)   _bv_out="${_UI_YELLOW}Med ${_UI_RST}" ;;
+        low)      _bv_out="${_UI_BLUE}Low ${_UI_RST}" ;;
+        *)        printf -v _bv_out '%-4s' "$2" ;;
+    esac
 }
 
-_tg_ui_build_sidebar_lines() {
-    local active_view="$1"
-    local sw="$2"
-    local target_rows="$3"
-    local -n out_lines=$4
-    out_lines=()
-
-    local -a items=(
-        "1:Dashboard"
-        "2:Tasks"
-        "3:Focus Mode"
-        "4:System Monitor"
-        "5:AI Assistant"
-        "6:Reports"
-        "A:Alerts"
-        "?:Help"
-        "Q:Quit"
-    )
-
-    local entry key label line
-    for entry in "${items[@]}"; do
-        key="${entry%%:*}"
-        label="${entry#*:}"
-        if [[ "$key" == "$active_view" ]]; then
-            line="${_UI_ACTIVE_BG} ▸ [${key}] $(_tg_ui_pad_visible "$label" "$((sw - 7))")${_UI_RST}"
-        else
-            line="   ${_UI_DIM}[${key}]${_UI_RST} $(_tg_ui_truncate "$label" "$((sw - 7))")"
-        fi
-        out_lines+=("$line")
-    done
-
-    # Push footer motto to bottom of sidebar to fill full window height
-    local footer_needed=3
-    while (( ${#out_lines[@]} + footer_needed < target_rows )); do
-        out_lines+=("")
-    done
-
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$sw")${_UI_RST}")
-    out_lines+=("${_UI_DIM}Stay Focused.${_UI_RST}")
-    out_lines+=("${_UI_DIM}Be Productive.${_UI_RST}")
+# Frame buffer: the whole screen is assembled in _UI_FRAME and written with a
+# single printf, so the terminal never shows a half-drawn frame (no flicker).
+_UI_FRAME=""
+_tg_ui_out() {
+    local _o_s
+    # shellcheck disable=SC2059
+    printf -v _o_s "$@"
+    _UI_FRAME+="$_o_s"
 }
 
+# Box rows. Split: "│ L │ R │"; full width: "│ C │".
+_tg_ui_row2() {
+    local lp rp
+    _tg_ui_padv lp "$1" "$3"
+    _tg_ui_padv rp "$2" "$4"
+    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${lp} ${_UI_BORDER}│${_UI_RST} ${rp} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
+}
+
+_tg_ui_row1() {
+    local cp
+    _tg_ui_padv cp "$1" "$2"
+    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${cp} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
+}
+
+# Highlight a whole row: re-apply the selection background after every reset
+# inside the line (otherwise colored cells such as "Overdue" end it early).
+#   _tg_ui_selrowv <var> <line> <width>
+_tg_ui_selrowv() {
+    local -n _sr_out=$1
+    local line="$2" padded
+    if [[ -n "$_UI_RST" && -n "$_UI_SEL_BG" ]]; then
+        line="${line//"$_UI_RST"/"${_UI_RST}${_UI_SEL_BG}"}"
+    fi
+    _tg_ui_padv padded "$line" "$3"
+    _sr_out="${_UI_SEL_BG}${padded}${_UI_RST}"
+}
+
+# Tab bar listing every screen; the active one is highlighted.
+_UI_TABS=("1:Dashboard:Dash" "2:Tasks:Tasks" "3:Focus:Focus" "4:System:Sys" "5:AI:AI" "6:Reports:Rep" "7:Calendar:Cal" "A:Alerts:Alrt" "?:Help:Help")
+_tg_ui_build_tabbar() {
+    local -n _tb_out=$1
+    local width="$2" active="$3" right="${4:-}" right_plain="${5:-}"
+    local variant entry key label short txt plain sep line plain_len
+    for variant in full short tight; do
+        line=""; plain_len=0; sep=""
+        for entry in "${_UI_TABS[@]}"; do
+            key="${entry%%:*}"; label="${entry#*:}"; short="${label#*:}"; label="${label%%:*}"
+            [[ "$variant" != "full" ]] && label="$short"
+            if [[ "$key" == "$active" ]]; then
+                txt="${_UI_ACCENT_BG} ${key} ${label} ${_UI_RST}"
+                plain=" ${key} ${label} "
+            else
+                txt=" ${_UI_KEY}${key}${_UI_RST} ${_UI_DIM}${label}${_UI_RST} "
+                plain=" ${key} ${label} "
+            fi
+            line+="${sep}${txt}"
+            plain_len=$(( plain_len + ${#sep} + ${#plain} ))
+            [[ "$variant" == "tight" ]] && sep="" || sep=" "
+        done
+        (( plain_len + ${#right_plain} + 1 <= width )) && break
+    done
+    if [[ -n "$right" ]] && (( plain_len + ${#right_plain} + 1 <= width )); then
+        line+="$(printf '%*s' $(( width - plain_len - ${#right_plain} )) "")${right}"
+    fi
+    _tb_out="$line"
+}
+
+# Dashboard panels. Titles are drawn in the borders by the renderer, so the
+# builders only produce body lines; they set _UI_PT_* title strings.
 _tg_ui_build_tasks_panel() {
     local pw="$1"
     local max_rows="$2"
     local selected_idx="$3"
     local -n out_lines=$4
     out_lines=()
-
-    local heading="Today's Tasks"
-    local count_text="${_UI_TASKS_DONE} / ${_UI_TASKS_TOTAL} Completed"
-    if (( ${#heading} + 1 + ${#count_text} > pw )); then
-        heading="Tasks"
-        count_text="${_UI_TASKS_DONE}/${_UI_TASKS_TOTAL} Done"
-    fi
-    local title_left="${_UI_GREEN}${heading}${_UI_RST}"
-    local spacer=$(( pw - ${#heading} - ${#count_text} ))
-    (( spacer < 1 )) && spacer=1
-    out_lines+=("${title_left}$(printf '%*s' "$spacer" "")${_UI_GREEN_SOFT}${count_text}${_UI_RST}")
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
-
-    local list_slots=$(( max_rows - 3 ))
-    (( list_slots < 3 )) && list_slots=3
+    _UI_PT_TASKS="Today's Tasks ${_UI_DIM}${_UI_TASKS_DONE}/${_UI_TASKS_TOTAL} done"
 
     if [[ "$_DB_ONLINE" != "true" ]]; then
-        out_lines+=("${_UI_YELLOW}$(_tg_ui_truncate "Database unavailable (${TG_DB_BACKEND:-auto} mode)" "$pw")${_UI_RST}")
-        out_lines+=("${_UI_DIM}$(_tg_ui_truncate "Check .env or run: tg db check" "$pw")${_UI_RST}")
-        while (( ${#out_lines[@]} < max_rows - 1 )); do
-            out_lines+=("")
-        done
-        out_lines+=("${_UI_DIM}$(_tg_ui_truncate "+ [a] Add task (requires DB)" "$pw")${_UI_RST}")
+        local m
+        _tg_ui_truncv m "Database unavailable (${TG_DB_BACKEND:-auto} mode)" "$pw"
+        out_lines+=("${_UI_YELLOW}${m}${_UI_RST}")
+        _tg_ui_truncv m "Check .env or run: tg db check" "$pw"
+        out_lines+=("${_UI_DIM}${m}${_UI_RST}")
+        return 0
+    fi
+    if (( ${#_UI_TASK_ROWS[@]} == 0 )); then
+        out_lines+=("${_UI_DIM}No tasks yet — the list is clear.${_UI_RST}")
+        out_lines+=("${_UI_DIM}Press ${_UI_KEY}a${_UI_DIM} to add your first task.${_UI_RST}")
         return 0
     fi
 
-    local due_w=7 gap_w=2
-    if (( pw < 34 )); then
-        due_w=5
-        gap_w=1
-    fi
-    local title_max=$(( pw - (5 + gap_w + 4 + gap_w + due_w) ))
+    local due_w=7
+    (( pw < 34 )) && due_w=5
+    local title_max=$(( pw - 4 - 1 - 4 - 1 - due_w ))
     (( title_max < 5 )) && title_max=5
 
-    if (( ${#_UI_TASK_ROWS[@]} == 0 )); then
-        out_lines+=("${_UI_DIM}$(_tg_ui_truncate "No tasks yet — list is clear." "$pw")${_UI_RST}")
-        out_lines+=("${_UI_DIM}$(_tg_ui_truncate "Press [a] to add your first task." "$pw")${_UI_RST}")
-    else
-        local idx=0 shown=0 row id title priority status due_label _cat check_box styled_title badge due_col row_prefix pad_gap
-        local offset=0
-        (( selected_idx >= list_slots )) && offset=$(( selected_idx - list_slots + 1 ))
-        pad_gap="$(printf '%*s' "$gap_w" "")"
-        for row in "${_UI_TASK_ROWS[@]}"; do
-            if (( idx < offset )); then idx=$(( idx + 1 )); continue; fi
-            (( shown >= list_slots )) && break
-            shown=$(( shown + 1 ))
-            IFS=$'\x1f' read -r id title priority status due_label _cat <<< "$row"
-            title="$(_tg_ui_truncate "$title" "$title_max")"
-            badge="$(_tg_ui_format_priority_badge "$priority")"
-            due_col="$(printf "%-${due_w}s" "$(_tg_ui_truncate "$due_label" "$due_w")")"
-
-            if [[ "$status" == "completed" ]]; then
-                check_box="${_UI_GREEN}[✓]${_UI_RST}"
-                styled_title="${_UI_DIM}${_UI_STRIKE}$(_tg_ui_pad_visible "$title" "$title_max")${_UI_RST}"
-            else
-                check_box="[ ]"
-                styled_title="$(_tg_ui_pad_visible "$title" "$title_max")"
-            fi
-
-            if (( idx == selected_idx )); then
-                row_prefix="${_UI_GREEN}▸${_UI_RST}"
-            else
-                row_prefix=" "
-            fi
-
-            if [[ "$due_label" == "Overdue" && "$status" != "completed" ]]; then
-                due_col="${_UI_RED}${due_col}"
-            else
-                due_col="${_UI_DIM}${due_col}"
-            fi
-            out_lines+=("${row_prefix}${check_box} ${styled_title}${pad_gap}${badge}${pad_gap}${due_col}${_UI_RST}")
-            idx=$(( idx + 1 ))
-        done
-    fi
-
-    while (( ${#out_lines[@]} < max_rows - 1 )); do
-        out_lines+=("")
+    local offset=0
+    (( selected_idx >= max_rows )) && offset=$(( selected_idx - max_rows + 1 ))
+    local idx row id title priority status due_label _cat icon badge due_col line t
+    for (( idx = offset; idx < ${#_UI_TASK_ROWS[@]} && idx < offset + max_rows; idx++ )); do
+        row="${_UI_TASK_ROWS[idx]}"
+        IFS=$'\x1f' read -r id title priority status due_label _cat <<< "$row"
+        _tg_ui_truncv t "$title" "$title_max"
+        _tg_ui_padv t "$t" "$title_max"
+        _tg_ui_priority_badgev badge "$priority"
+        _tg_ui_truncv due_col "$due_label" "$due_w"
+        printf -v due_col "%${due_w}s" "$due_col"
+        case "$status" in
+            completed)   icon="${_UI_GREEN}●${_UI_RST}"; t="${_UI_DIM}${_UI_STRIKE}${t}${_UI_RST}" ;;
+            in_progress) icon="${_UI_CYAN}◐${_UI_RST}" ;;
+            *)           icon="${_UI_DIM}○${_UI_RST}" ;;
+        esac
+        if [[ "$due_label" == "Overdue" && "$status" != "completed" ]]; then
+            due_col="${_UI_RED}${due_col}${_UI_RST}"
+        else
+            due_col="${_UI_DIM}${due_col}${_UI_RST}"
+        fi
+        if (( idx == selected_idx )); then
+            line="${_UI_ACCENT}▸${_UI_RST} ${icon} ${t} ${badge} ${due_col}"
+            _tg_ui_selrowv line "$line" "$pw"
+        else
+            line="  ${icon} ${t} ${badge} ${due_col}"
+        fi
+        out_lines+=("$line")
     done
-
-    local task_hint="+ [a] Add  [e] Edit  [x] Done  [i] Start  [d] Del  [j/k]"
-    (( pw < 44 )) && task_hint="+ [a] Add  [x] Done  [j/k]"
-    out_lines+=("${_UI_DIM}$(_tg_ui_truncate "$task_hint" "$pw")${_UI_RST}")
+    return 0
 }
 
 _tg_ui_build_system_panel() {
@@ -832,43 +973,53 @@ _tg_ui_build_system_panel() {
     local max_rows="$2"
     local -n out_lines=$3
     out_lines=()
+    _UI_PT_SYSTEM="System"
 
-    out_lines+=("${_UI_CYAN}System Overview${_UI_RST}")
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
+    local bar_w=$(( pw - 5 - 2 - 15 ))
+    (( bar_w > 24 )) && bar_w=24
+    (( bar_w < 6 )) && bar_w=6
+    local cpu_bar mem_bar disk_bar v
+    _tg_ui_barv cpu_bar "$_SYS_CPU_PCT" "$bar_w"
+    _tg_ui_barv mem_bar "$_SYS_MEM_PCT" "$bar_w"
+    _tg_ui_barv disk_bar "$_SYS_DISK_PCT" "$bar_w"
+    local lw=$(( pw - 5 ))
 
-    if (( pw >= 40 )); then
-        local bar_w=10
-        (( pw >= 46 )) && bar_w=14
-        local cpu_bar mem_bar disk_bar
-        cpu_bar="$(_tg_ui_bar "$_SYS_CPU_PCT" "$bar_w")"
-        mem_bar="$(_tg_ui_bar "$_SYS_MEM_PCT" "$bar_w")"
-        disk_bar="$(_tg_ui_bar "$_SYS_DISK_PCT" "$bar_w")"
+    printf -v v '%3s%%' "$_SYS_CPU_PCT"
+    out_lines+=("${_UI_DIM}CPU ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${cpu_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    _tg_ui_truncv v "$_SYS_MEM_LABEL" 14
+    out_lines+=("${_UI_DIM}MEM ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${mem_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    printf -v v '%3s%%' "$_SYS_DISK_PCT"
+    out_lines+=("${_UI_DIM}DISK${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${disk_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    _tg_ui_truncv v "$_SYS_LOAD" "$lw"
+    out_lines+=("${_UI_DIM}LOAD${_UI_RST} ${v}")
+    _tg_ui_truncv v "$_SYS_UPTIME" "$lw"
+    out_lines+=("${_UI_DIM}UP  ${_UI_RST} ${v}")
+    _tg_ui_truncv v "$_SYS_NET_LABEL" "$lw"
+    out_lines+=("${_UI_DIM}NET ${_UI_RST} ${_UI_GREEN_SOFT}${v}${_UI_RST}")
 
-        out_lines+=("CPU Usage    : $(printf '%-12s' "${_SYS_CPU_PCT}%") ${cpu_bar}")
-        out_lines+=("Memory Usage : $(printf '%-12s' "$(_tg_ui_truncate "$_SYS_MEM_LABEL" 12)") ${mem_bar}")
-        out_lines+=("Disk Usage   : $(printf '%-12s' "${_SYS_DISK_PCT}%") ${disk_bar}")
-        out_lines+=("Load Average : ${_UI_WHITE}$(_tg_ui_truncate "$_SYS_LOAD" "$((pw - 15))")${_UI_RST}")
-        out_lines+=("Uptime       : ${_UI_WHITE}$(_tg_ui_truncate "$_SYS_UPTIME" "$((pw - 15))")${_UI_RST}")
-        out_lines+=("Network      : ${_UI_GREEN_SOFT}$(_tg_ui_truncate "$_SYS_NET_LABEL" "$((pw - 15))")${_UI_RST}")
-    else
-        local bar_w=6
-        (( pw >= 32 )) && bar_w=8
-        local cpu_bar mem_bar disk_bar
-        cpu_bar="$(_tg_ui_bar "$_SYS_CPU_PCT" "$bar_w")"
-        mem_bar="$(_tg_ui_bar "$_SYS_MEM_PCT" "$bar_w")"
-        disk_bar="$(_tg_ui_bar "$_SYS_DISK_PCT" "$bar_w")"
-
-        out_lines+=("CPU  : $(printf '%-11s' "${_SYS_CPU_PCT}%") ${cpu_bar}")
-        out_lines+=("Mem  : $(printf '%-11s' "$(_tg_ui_truncate "$_SYS_MEM_LABEL" 11)") ${mem_bar}")
-        out_lines+=("Disk : $(printf '%-11s' "${_SYS_DISK_PCT}%") ${disk_bar}")
-        out_lines+=("Load : ${_UI_WHITE}$(_tg_ui_truncate "$_SYS_LOAD" "$((pw - 7))")${_UI_RST}")
-        out_lines+=("Up   : ${_UI_WHITE}$(_tg_ui_truncate "$_SYS_UPTIME" "$((pw - 7))")${_UI_RST}")
-        out_lines+=("Net  : ${_UI_GREEN_SOFT}$(_tg_ui_truncate "$_SYS_NET_LABEL" "$((pw - 7))")${_UI_RST}")
-    fi
-
-    while (( ${#out_lines[@]} < max_rows )); do
+    # Fill spare rows with the busiest processes.
+    # Rows left after a blank line and the header.
+    local spare=$(( max_rows - ${#out_lines[@]} - 2 ))
+    if (( spare >= 1 )); then
+        (( spare > 8 )) && spare=8
         out_lines+=("")
-    done
+        out_lines+=("${_UI_DIM}TOP PROCESSES            CPU    MEM${_UI_RST}")
+        _tg_ui_cached "ps_mini" 3 _tg_ui_q_top_procs 8
+        local pname pcpu pmem n=0
+        while read -r pname pcpu pmem; do
+            [[ -z "$pname" ]] && continue
+            (( n >= spare )) && break
+            _tg_ui_truncv pname "$pname" 22
+            printf -v v '%-22s %5s%% %5s%%' "$pname" "$pcpu" "$pmem"
+            out_lines+=("$v")
+            n=$(( n + 1 ))
+        done <<< "$_UI_CACHE_OUT"
+    fi
+    return 0
+}
+
+_tg_ui_q_top_procs() {
+    ps -eo comm,%cpu,%mem --sort=-%cpu --no-headers 2>/dev/null | head -n "${1:-5}"
 }
 
 _tg_ui_build_focus_panel() {
@@ -876,47 +1027,66 @@ _tg_ui_build_focus_panel() {
     local -n out_lines=$2
     out_lines=()
 
-    local timer_text
-    timer_text="$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")"
-    local target_name
-    target_name="$(_tg_ui_focus_target_title)"
-    local focus_target
-    focus_target="$(_tg_ui_truncate "Focus on: ${target_name}" "$((pw - 2))")"
+    local secs="$_FOCUS_REMAINING_SEC" timer_text target_name t btn state_badge
+    (( secs < 0 )) && secs=0
+    printf -v timer_text '%02d:%02d' "$(( secs / 60 ))" "$(( secs % 60 ))"
+    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+        target_name="$_FOCUS_SESSION_TITLE"
+    else
+        target_name="${_FOCUS_TASK_TITLE:-$_UI_TOP_TASK_TITLE}"
+    fi
 
-    local state_badge btn_label
     case "$_FOCUS_STATE" in
         running)
-            state_badge="${_UI_GREEN}● RUNNING${_UI_RST}"
-            btn_label="[ ⏸ Pause (Space) | ■ Stop (S) ]"
+            state_badge="${_UI_GREEN}● running${_UI_RST}"
+            btn="${_UI_KEY}Space${_UI_RST} ${_UI_DIM}pause${_UI_RST}  ${_UI_KEY}S${_UI_RST} ${_UI_DIM}stop${_UI_RST}"
             ;;
         paused)
-            state_badge="${_UI_YELLOW}● PAUSED${_UI_RST}"
-            btn_label="[ ▶ Resume (Space) | ■ Stop (S) ]"
+            state_badge="${_UI_YELLOW}● paused${_UI_RST}"
+            btn="${_UI_KEY}Space${_UI_RST} ${_UI_DIM}resume${_UI_RST}  ${_UI_KEY}S${_UI_RST} ${_UI_DIM}stop${_UI_RST}"
             ;;
         *)
-            state_badge="${_UI_DIM}○ READY${_UI_RST}"
-            btn_label="[ ▶ Start ${_FOCUS_PLANNED_MIN}m Focus (Space) ]"
+            state_badge="${_UI_DIM}○ ready${_UI_RST}"
+            btn="${_UI_KEY}Space${_UI_RST} ${_UI_DIM}start ${_FOCUS_PLANNED_MIN}m session${_UI_RST}"
             ;;
     esac
+    _UI_PT_FOCUS="Focus ${state_badge}"
 
-    out_lines+=("${_UI_CYAN}Focus Mode${_UI_RST}  ${state_badge}")
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
-    out_lines+=("${_UI_BOLD}${_UI_WHITE}        ${timer_text}${_UI_RST}")
-    out_lines+=("  ${_UI_GREEN_SOFT}${focus_target}${_UI_RST}")
-    out_lines+=("  ${_UI_GREEN}$(_tg_ui_truncate "$btn_label" "$((pw - 2))")${_UI_RST}")
+    local pct=0 bar=""
+    (( _FOCUS_SESSION_MIN > 0 )) && pct=$(( 100 * _FOCUS_ELAPSED_SEC / (_FOCUS_SESSION_MIN * 60) ))
+    local bar_w=$(( pw - 10 ))
+    (( bar_w > 30 )) && bar_w=30
+    (( bar_w < 4 )) && bar_w=4
+    _tg_ui_barv bar "$pct" "$bar_w"
+    out_lines+=("${_UI_BOLD}${_UI_WHITE}⏱ ${timer_text}${_UI_RST}  ${bar}")
+    _tg_ui_truncv t "${target_name}" "$(( pw - 4 ))"
+    out_lines+=("${_UI_DIM}on${_UI_RST} ${_UI_GREEN_SOFT}${t}${_UI_RST}")
+    out_lines+=("$btn")
+    return 0
 }
 
 _tg_ui_build_ai_panel() {
     local pw="$1"
     local -n out_lines=$2
     out_lines=()
+    _UI_PT_AI="AI Assistant"
 
-    local model_label="${TG_OLLAMA_MODEL:-unset}"
-    out_lines+=("${_UI_CYAN}AI Assistant${_UI_RST} ${_UI_DIM}($( _tg_ui_truncate "$model_label" "$((pw - 15))" ))${_UI_RST}")
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
-    out_lines+=("${_UI_GREEN_SOFT}$(_tg_ui_truncate "> How can I help you today?" "$pw")${_UI_RST}")
-    out_lines+=("${_UI_DIM}$(_tg_ui_truncate "  Host: ${TG_OLLAMA_HOST:-http://127.0.0.1:11434}" "$pw")${_UI_RST}")
-    out_lines+=("${_UI_DIM}$(_tg_ui_truncate "  [5] AI screen: [p] ask, [P] plan my day" "$pw")${_UI_RST}")
+    local ollama_status models_list loaded_list t
+    _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
+    IFS=$'\x1f' read -r ollama_status models_list loaded_list <<< "$_UI_CACHE_OUT"
+    local model="${TG_OLLAMA_MODEL:-auto}"
+    _tg_ui_truncv t "$model" "$(( pw - 18 ))"
+    if [[ "$ollama_status" != Online* ]]; then
+        out_lines+=("${_UI_ACCENT}◆${_UI_RST} ${t}  ${_UI_DIM}○ server offline${_UI_RST}")
+    elif [[ -n "$loaded_list" ]]; then
+        local first="${loaded_list%%,*}"
+        out_lines+=("${_UI_ACCENT}◆${_UI_RST} ${t}  ${_UI_YELLOW}● in RAM${_UI_RST} ${_UI_DIM}${first#* }${_UI_RST}")
+    else
+        out_lines+=("${_UI_ACCENT}◆${_UI_RST} ${t}  ${_UI_DIM}○ not loaded${_UI_RST}")
+    fi
+    out_lines+=("${_UI_GREEN_SOFT}> How can I help you today?${_UI_RST}")
+    out_lines+=("${_UI_DIM}open${_UI_RST} ${_UI_KEY}5${_UI_RST}${_UI_DIM}: ${_UI_RST}${_UI_KEY}p${_UI_RST} ${_UI_DIM}ask${_UI_RST}  ${_UI_KEY}P${_UI_RST} ${_UI_DIM}plan${_UI_RST}  ${_UI_KEY}U${_UI_RST} ${_UI_DIM}free RAM${_UI_RST}")
+    return 0
 }
 
 _tg_ui_build_activity_panel() {
@@ -924,36 +1094,32 @@ _tg_ui_build_activity_panel() {
     local max_rows="$2"
     local -n out_lines=$3
     out_lines=()
-
-    out_lines+=("${_UI_GREEN}Recent Activity${_UI_RST}")
-    out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$pw")${_UI_RST}")
-
-    local feed_slots=$(( max_rows - 2 ))
-    (( feed_slots < 2 )) && feed_slots=2
+    _UI_PT_ACTIVITY="Recent Activity"
 
     if [[ "$_DB_ONLINE" != "true" ]]; then
-        out_lines+=("${_UI_DIM}  Database unavailable; run 'tg db check' to see task, focus, and alert activity.${_UI_RST}")
-    elif (( ${#_UI_ACTIVITY_ROWS[@]} == 0 )); then
-        out_lines+=("${_UI_DIM}  No activity recorded yet. Press [a] to add a task.${_UI_RST}")
-    else
-        local i=0 arow ts_label tag summary tag_colored
-        for arow in "${_UI_ACTIVITY_ROWS[@]}"; do
-            (( i >= feed_slots )) && break
-            IFS=$'\x1f' read -r ts_label tag summary <<< "$arow"
-            case "$tag" in
-                Task)  tag_colored="${_UI_GREEN}[Task] ${_UI_RST}" ;;
-                Focus) tag_colored="${_UI_CYAN}[Focus]${_UI_RST}" ;;
-                Alert) tag_colored="${_UI_YELLOW}[Alert]${_UI_RST}" ;;
-                *)     tag_colored="[${tag}]" ;;
-            esac
-            out_lines+=("  ${_UI_DIM}${ts_label}${_UI_RST}  ${tag_colored} $(_tg_ui_truncate "$summary" "$((pw - 18))")")
-            i=$(( i + 1 ))
-        done
+        out_lines+=("${_UI_DIM}Database unavailable; run 'tg db check' to see task, focus, and alert activity.${_UI_RST}")
+        return 0
     fi
-
-    while (( ${#out_lines[@]} < max_rows )); do
-        out_lines+=("")
+    if (( ${#_UI_ACTIVITY_ROWS[@]} == 0 )); then
+        out_lines+=("${_UI_DIM}No activity recorded yet. Press ${_UI_KEY}a${_UI_DIM} to add a task.${_UI_RST}")
+        return 0
+    fi
+    local i=0 arow ts_label tag summary tag_colored s
+    for arow in "${_UI_ACTIVITY_ROWS[@]}"; do
+        (( i >= max_rows )) && break
+        IFS=$'\x1f' read -r ts_label tag summary <<< "$arow"
+        case "$tag" in
+            Task)  tag_colored="${_UI_GREEN}● task ${_UI_RST}" ;;
+            Focus) tag_colored="${_UI_CYAN}● focus${_UI_RST}" ;;
+            Alert) tag_colored="${_UI_YELLOW}● alert${_UI_RST}" ;;
+            *)     printf -v tag_colored '● %-5s' "$tag" ;;
+        esac
+        _tg_ui_truncv s "$summary" "$(( pw - 16 ))"
+        printf -v ts_label '%5s' "$ts_label"
+        out_lines+=("${_UI_DIM}${ts_label}${_UI_RST}  ${tag_colored}  ${s}")
+        i=$(( i + 1 ))
     done
+    return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -1050,12 +1216,18 @@ SQL
 _tg_ui_q_ollama() {
     local url="${TG_OLLAMA_HOST:-http://127.0.0.1:11434}"
     url="${url%/}"
-    if command -v curl >/dev/null 2>&1 && curl -sf --max-time 1 "${url}/api/tags" >/dev/null 2>&1; then
-        local models=""
-        command -v jq >/dev/null 2>&1 && models="$(curl -sf --max-time 1 "${url}/api/tags" | jq -r '.models[].name' 2>/dev/null | tr '\n' ' ')"
-        printf 'Online\x1f%s' "$models"
+    local tags
+    if command -v curl >/dev/null 2>&1 && tags="$(curl -sf --max-time 1 "${url}/api/tags" 2>/dev/null)"; then
+        local models="" loaded=""
+        if command -v jq >/dev/null 2>&1; then
+            models="$(jq -r '.models[].name' <<< "$tags" 2>/dev/null | tr '\n' ' ')"
+            # "name 4.7G,name2 8.2G" for the models currently in RAM
+            loaded="$(curl -sf --max-time 1 "${url}/api/ps" 2>/dev/null \
+                | jq -r '[.models[]? | "\(.name) \((.size // 0) / 1073741824 * 10 | floor / 10)G"] | join(",")' 2>/dev/null)"
+        fi
+        printf 'Online\x1f%s\x1f%s' "$models" "$loaded"
     else
-        printf "Offline (start 'ollama serve' locally to enable)\x1f"
+        printf "Offline (start it with 'tg ai server start')\x1f\x1f"
     fi
 }
 
@@ -1063,14 +1235,10 @@ _tg_ui_q_processes() {
     ps -eo pid,user:10,comm:20,%cpu,%mem,etime --sort=-%cpu 2>/dev/null | head -n "$1"
 }
 
+# Sub-screens put their key hints in the status bar ("key label|key label").
 _tg_ui_subscreen_footer() {
-    local mw="$1" body_rows="$2" hint="$3"
-    local -n _out=$4
-    while (( ${#_out[@]} < body_rows - 2 )); do
-        _out+=("")
-    done
-    _out+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
-    _out+=("${_UI_DIM}$(_tg_ui_truncate "$hint" "$mw")${_UI_RST}")
+    local hint="$3"
+    _UI_HINT="$hint"
 }
 
 _tg_ui_render_subscreen() {
@@ -1088,9 +1256,8 @@ _tg_ui_render_subscreen() {
             local filter_tag="Active"
             [[ "$show_all" == "true" ]] && filter_tag="All"
             local search_tag=""
-            [[ -n "$search_q" ]] && search_tag=" | Search: '${search_q}'"
-            out_lines+=("${_UI_GREEN}Task Manager${_UI_RST} ${_UI_DIM}[${filter_tag}${search_tag}]${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            [[ -n "$search_q" ]] && search_tag=" · search '${search_q}'"
+            _UI_PANEL_TITLE="Task Manager ${_UI_DIM}${filter_tag}${search_tag}"
 
             if [[ "$_DB_ONLINE" != "true" ]]; then
                 out_lines+=("${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
@@ -1104,7 +1271,7 @@ _tg_ui_render_subscreen() {
                 out_lines+=("${_UI_BOLD}  $(printf "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s %-${due_w}s" \
                     "ID" "TITLE" "CATEGORY" "PRIORITY" "STATUS" "DUE")${_UI_RST}")
 
-                local max_list=$(( body_rows - 5 ))
+                local max_list=$(( body_rows - 1 ))
                 (( max_list < 3 )) && max_list=3
                 # Scroll so the selected row stays visible.
                 local offset=0
@@ -1114,21 +1281,31 @@ _tg_ui_render_subscreen() {
                     if (( idx < offset )); then idx=$(( idx + 1 )); continue; fi
                     (( shown >= max_list )) && break
                     IFS=$'\x1f' read -r id title priority status due_label cat_name <<< "$row"
-                    title="$(_tg_ui_truncate "$title" "$title_w")"
-                    cat_name="$(_tg_ui_truncate "$cat_name" "$cat_w")"
-                    due_col="$(printf "%-${due_w}s" "$(_tg_ui_truncate "$due_label" "$due_w")")"
-                    [[ "$due_label" == "Overdue" ]] && due_col="${_UI_RED}${due_col}${_UI_RST}"
+                    _tg_ui_truncv title "$title" "$title_w"
+                    _tg_ui_truncv cat_name "$cat_name" "$cat_w"
+                    _tg_ui_truncv due_col "$due_label" "$due_w"
+                    printf -v due_col "%-${due_w}s" "$due_col"
                     if (( idx == selected_idx )); then
                         prefix="${_UI_GREEN}▸ ${_UI_RST}"
                     else
                         prefix="  "
                     fi
-                    line_body="$(printf "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s " \
-                        "$id" "$title" "$cat_name" "$priority" "$status")${due_col}"
+                    printf -v line_body "%-${id_w}s %-${title_w}s %-${cat_w}s %-${prio_w}s %-${stat_w}s " \
+                        "$id" "$title" "$cat_name" "$priority" "$status"
                     if [[ "$status" == "completed" || "$status" == "cancelled" ]]; then
-                        out_lines+=("${prefix}${_UI_DIM}$(_tg_ui_strip_ansi "$line_body")${_UI_RST}")
-                    elif (( idx == selected_idx )); then
-                        out_lines+=("${prefix}${_UI_SEL_BG}${line_body}${_UI_RST}")
+                        out_lines+=("${prefix}${_UI_DIM}${line_body}${due_col}${_UI_RST}")
+                        idx=$(( idx + 1 )); shown=$(( shown + 1 ))
+                        continue
+                    fi
+                    if [[ "$due_label" == "Overdue" ]]; then
+                        line_body+="${_UI_RED}${due_col}${_UI_RST}"
+                    else
+                        line_body+="$due_col"
+                    fi
+                    if (( idx == selected_idx )); then
+                        local sel_line
+                        _tg_ui_selrowv sel_line "${prefix}${line_body}" "$mw"
+                        out_lines+=("$sel_line")
                     else
                         out_lines+=("${prefix}${line_body}")
                     fi
@@ -1136,14 +1313,13 @@ _tg_ui_render_subscreen() {
                 done
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "[j/k] Move  [g/G] Top/Bottom  [x] Done/Reopen  [i] Start  [a] Add  [e] Edit  [d] Delete  [v] All/Active  [/] Search  [q] Back" out_lines
+                "j/k Move|g/G Top/Bottom|x Done/Reopen|i Start|a Add|e Edit|d Delete|v All/Active|/ Search|q Back" out_lines
             ;;
         3)
             local state_label="${_FOCUS_STATE^^}" state_col="$_UI_DIM"
             [[ "$_FOCUS_STATE" == "running" ]] && state_col="$_UI_GREEN"
             [[ "$_FOCUS_STATE" == "paused" ]] && state_col="$_UI_YELLOW"
-            out_lines+=("${_UI_CYAN}Focus Mode${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="Focus Mode"
             out_lines+=("  State           : ${state_col}${state_label}${_UI_RST}")
             local pct=0
             (( _FOCUS_SESSION_MIN > 0 )) && pct=$(( 100 * _FOCUS_ELAPSED_SEC / (_FOCUS_SESSION_MIN * 60) ))
@@ -1167,11 +1343,10 @@ _tg_ui_render_subscreen() {
                 out_lines+=("  ${_UI_YELLOW}Database offline.${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "[Space] Start/Pause/Resume  [S] Stop & save  [+/-] Length ±5 min  [t] Pick task  [q] Back" out_lines
+                "Space Start/Pause|S Stop & save|+/- Length ±5m|t Pick task|q Back" out_lines
             ;;
         4)
-            out_lines+=("${_UI_CYAN}Linux System Monitor${_UI_RST} ${_UI_DIM}(live 1s refresh)${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="System Monitor ${_UI_DIM}live"
             out_lines+=("  CPU Usage    : $(printf '%-14s' "${_SYS_CPU_PCT}%") $(_tg_ui_bar "$_SYS_CPU_PCT" 24)")
             out_lines+=("  Memory Usage : $(printf '%-14s' "$_SYS_MEM_LABEL") $(_tg_ui_bar "$_SYS_MEM_PCT" 24) (${_SYS_MEM_PCT}%)")
             out_lines+=("  Disk (/)     : $(printf '%-14s' "${_SYS_DISK_PCT}%") $(_tg_ui_bar "$_SYS_DISK_PCT" 24)")
@@ -1186,24 +1361,51 @@ _tg_ui_render_subscreen() {
             while IFS= read -r pline; do
                 out_lines+=("  $(_tg_ui_truncate "$pline" "$((mw - 2))")")
             done <<< "$_UI_CACHE_OUT"
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "[r] Refresh now  [q] Back  [Q] Quit" out_lines
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "r Refresh|q Back|Q Quit" out_lines
             ;;
         5)
-            out_lines+=("${_UI_CYAN}Local AI Assistant (Ollama)${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="AI Assistant ${_UI_DIM}Ollama"
             _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
-            local ollama_status models_list
-            IFS=$'\x1f' read -r ollama_status models_list <<< "$_UI_CACHE_OUT"
-            out_lines+=("  Endpoint : ${TG_OLLAMA_HOST:-http://127.0.0.1:11434}")
-            out_lines+=("  Status   : ${ollama_status:-unknown}")
-            out_lines+=("  Model    : ${TG_OLLAMA_MODEL:-auto (first installed)}")
-            [[ -n "$models_list" ]] && out_lines+=("  Installed: $(_tg_ui_truncate "$models_list" "$((mw - 13))")")
+            local ollama_status models_list loaded_list
+            IFS=$'\x1f' read -r ollama_status models_list loaded_list <<< "$_UI_CACHE_OUT"
+            local st_col="$_UI_GREEN"
+            [[ "$ollama_status" != Online* ]] && st_col="$_UI_YELLOW"
+            out_lines+=("  ${_UI_DIM}Server ${_UI_RST}  ${st_col}● ${ollama_status:-unknown}${_UI_RST}  ${_UI_DIM}${TG_OLLAMA_HOST:-http://127.0.0.1:11434}${_UI_RST}")
+            out_lines+=("  ${_UI_DIM}Default${_UI_RST}  ${_UI_ACCENT}◆ ${TG_OLLAMA_MODEL:-auto (first installed)}${_UI_RST}  ${_UI_DIM}keeps RAM for ${TG_OLLAMA_KEEP_ALIVE:-5m} after use${_UI_RST}")
+            out_lines+=("")
+            if [[ -n "${models_list// /}" ]]; then
+                out_lines+=("  ${_UI_BOLD}Installed models${_UI_RST}")
+                local mname in_ram mline
+                for mname in $models_list; do
+                    in_ram=""
+                    local entry
+                    local IFS_SAVE="$IFS"; IFS=','
+                    for entry in $loaded_list; do
+                        [[ "${entry%% *}" == "$mname" ]] && in_ram="${entry#* }"
+                    done
+                    IFS="$IFS_SAVE"
+                    if [[ "$mname" == "${TG_OLLAMA_MODEL:-}" || "$mname" == "${TG_OLLAMA_MODEL:-}:latest" ]]; then
+                        mline="    ${_UI_ACCENT}◆ ${mname}${_UI_RST} ${_UI_DIM}default${_UI_RST}"
+                    else
+                        mline="    ${_UI_DIM}◇${_UI_RST} ${mname}"
+                    fi
+                    if [[ -n "$in_ram" ]]; then
+                        mline+="  ${_UI_YELLOW}● in RAM ${in_ram}${_UI_RST}"
+                    else
+                        mline+="  ${_UI_DIM}○ not loaded${_UI_RST}"
+                    fi
+                    out_lines+=("$mline")
+                done
+                if [[ -n "${TG_OLLAMA_MODEL:-}" && " $models_list " != *" ${TG_OLLAMA_MODEL} "* && " $models_list " != *" ${TG_OLLAMA_MODEL}:latest "* ]]; then
+                    out_lines+=("    ${_UI_YELLOW}Configured model is not installed: ollama pull ${TG_OLLAMA_MODEL}${_UI_RST}")
+                fi
+            fi
             out_lines+=("")
             if [[ -n "${_UI_AI_LAST_REPLY:-}" ]]; then
-                out_lines+=("${_UI_GREEN}Last AI Response:${_UI_RST}")
+                out_lines+=("  ${_UI_BOLD}Last answer${_UI_RST}")
                 local rline wrapped
                 wrapped="$(printf '%s\n' "$_UI_AI_LAST_REPLY" | fold -s -w "$(( mw - 4 ))")"
-                local max_reply=$(( body_rows - ${#out_lines[@]} - 3 ))
+                local max_reply=$(( body_rows - ${#out_lines[@]} ))
                 local n=0
                 while IFS= read -r rline; do
                     (( n >= max_reply )) && break
@@ -1211,13 +1413,12 @@ _tg_ui_render_subscreen() {
                     n=$(( n + 1 ))
                 done <<< "$wrapped"
             else
-                out_lines+=("${_UI_DIM}  [p] ask anything, [P] plan my day from my tasks. Answers stay local and are never executed.${_UI_RST}")
+                out_lines+=("  ${_UI_DIM}Press ${_UI_KEY}p${_UI_DIM} to ask anything or ${_UI_KEY}P${_UI_DIM} to plan your day. Answers stay local and are never executed.${_UI_RST}")
             fi
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "[p] Ask local AI  [P] Plan my day  [c] Clear  [q] Back" out_lines
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "p Ask|P Plan my day|m Switch model|L Load|U Unload (free RAM)|c Clear|q Back" out_lines
             ;;
         6)
-            out_lines+=("${_UI_GREEN}Productivity & System Reports${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="Reports"
             if [[ "$_DB_ONLINE" != "true" ]]; then
                 out_lines+=("${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
             else
@@ -1238,11 +1439,64 @@ _tg_ui_render_subscreen() {
                 out_lines+=("")
                 out_lines+=("${_UI_DIM}  Full reports: tg report daily | tg report weekly${_UI_RST}")
             fi
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "[r] Refresh  [q] Back  [Q] Quit" out_lines
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "r Refresh|q Back|Q Quit" out_lines
+            ;;
+        7)
+            local cal_ym cal_day rule
+            printf -v cal_ym '%04d-%02d' "$_UI_CAL_Y" "$_UI_CAL_M"
+            _tg_ui_cal_selected_date cal_day
+            if [[ "$_DB_ONLINE" == "true" ]] && declare -F tg_cal_tasks_rows >/dev/null 2>&1; then
+                _tg_ui_cached "cal_${cal_ym}" 10 tg_cal_tasks_rows "$cal_ym"
+                _tg_cal_load_rows "$_UI_CACHE_OUT"
+            else
+                _tg_cal_load_rows ""
+            fi
+
+            local wd
+            _tg_cal_weekday wd "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D"
+            local -a wd_names=(Sunday Monday Tuesday Wednesday Thursday Friday Saturday)
+            _UI_PANEL_TITLE="Calendar ${_UI_DIM}${wd_names[wd]}, ${cal_day}"
+
+            local -a grid=() day_lines=()
+            tg_cal_grid_lines "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D" grid
+            grid+=("")
+            grid+=("${_UI_DIM} • due  ${_UI_RED}!${_UI_DIM} overdue  ${_UI_GREEN_SOFT}✓${_UI_DIM} done${_UI_RST}")
+
+            local gw=$TG_CAL_GRID_WIDTH
+            local day_head="${_UI_TITLE}Due ${cal_day}${_UI_RST}"
+            if [[ "$_DB_ONLINE" != "true" ]]; then
+                day_lines=("${_UI_YELLOW}Database offline; deadlines unavailable.${_UI_RST}")
+            fi
+
+            local cell_l i
+            if (( mw >= gw + 3 + 30 )); then
+                # Side by side: grid | tasks of the selected day
+                local rw=$(( mw - gw - 3 ))
+                [[ "$_DB_ONLINE" == "true" ]] && tg_cal_day_lines "$cal_day" "$rw" day_lines
+                day_lines=("$day_head" "" "${day_lines[@]}")
+                local nrows=${#grid[@]}
+                (( ${#day_lines[@]} > nrows )) && nrows=${#day_lines[@]}
+                local max_rows=$body_rows
+                (( nrows > max_rows )) && nrows=$max_rows
+                for (( i = 0; i < nrows; i++ )); do
+                    _tg_ui_padv cell_l "${grid[i]:-}" "$gw"
+                    # day lines are already sized to rw by tg_cal_day_lines
+                    out_lines+=("${cell_l} ${_UI_BORDER}│${_UI_RST} ${day_lines[i]:-}")
+                done
+            else
+                out_lines+=("${grid[@]}")
+                out_lines+=("$day_head")
+                [[ "$_DB_ONLINE" == "true" ]] && tg_cal_day_lines "$cal_day" "$mw" day_lines
+                local room=$(( body_rows - ${#out_lines[@]} ))
+                for (( i = 0; i < ${#day_lines[@]} && i < room; i++ )); do
+                    out_lines+=("${day_lines[i]}")
+                done
+            fi
+            _tg_ui_subscreen_footer "$mw" "$body_rows" \
+                "h/l Day|j/k Week|[/] Month|t Today|a Add task on day|r Refresh|q Back" out_lines
             ;;
         A)
-            out_lines+=("${_UI_YELLOW}Alerts & Threshold Evaluation${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="Alerts"
             local cpu_t="${TG_CPU_THRESHOLD:-90}" mem_t="${TG_MEMORY_THRESHOLD:-90}" disk_t="${TG_DISK_THRESHOLD:-85}"
             local cpu_st="${_UI_GREEN}[OK]${_UI_RST}" mem_st="${_UI_GREEN}[OK]${_UI_RST}" disk_st="${_UI_GREEN}[OK]${_UI_RST}"
             (( _SYS_CPU_PCT >= cpu_t )) && cpu_st="${_UI_RED}[ALERT]${_UI_RST}"
@@ -1266,13 +1520,12 @@ _tg_ui_render_subscreen() {
                     out_lines+=("  ${_UI_DIM}No alerts recorded. Run 'tg alerts check' or 'tg alerts enable'.${_UI_RST}")
                 fi
             fi
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "[c] Run check now  [k] Acknowledge all  [r] Refresh  [q] Back" out_lines
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "c Run check now|k Acknowledge all|r Refresh|q Back" out_lines
             ;;
         *)
-            out_lines+=("${_UI_CYAN}Keyboard Shortcuts & Command Mode${_UI_RST}")
-            out_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
+            _UI_PANEL_TITLE="Keyboard Shortcuts"
             out_lines+=("  ${_UI_BOLD}Navigation${_UI_RST}")
-            out_lines+=("  [1]..[6], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Alerts)")
+            out_lines+=("  [1]..[7], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts)")
             out_lines+=("  [Tab]           Cycle screens        [q] / [Esc]  Back to Dashboard (quit from Dashboard)")
             out_lines+=("  [j]/[k], ↓/↑    Move selection       [g] / [G]    First / last task")
             out_lines+=("  ${_UI_BOLD}Tasks${_UI_RST}")
@@ -1282,12 +1535,19 @@ _tg_ui_render_subscreen() {
             out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
             out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
             out_lines+=("  [+] / [-]       Change next session length   [t] Choose task (Focus screen)")
+            out_lines+=("  ${_UI_BOLD}Calendar [7]${_UI_RST}")
+            out_lines+=("  [h]/[l] ←/→     Previous / next day  [j]/[k] ↓/↑  Next / previous week")
+            out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day")
+            out_lines+=("  ${_UI_BOLD}AI [5]${_UI_RST}")
+            out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model")
+            out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
             out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
             out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
-            out_lines+=("  :tasks :focus :system :ai :reports :alerts :help :refresh :q")
+            out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :alerts :help :refresh :q")
+            out_lines+=("  :theme <default|nord|gruvbox|mono>   :ai load|unload|use <model>")
             out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
-            out_lines+=("  [r] Refresh   [Q] / [Ctrl+C] Quit (a running focus session keeps going in the background)")
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "Press [Esc] or [q] to return to the Dashboard." out_lines
+            out_lines+=("  [r] Refresh   [T] Next theme (${TG_UI_THEME:-default})   [Q] / [Ctrl+C] Quit (focus sessions keep running)")
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "Esc/q Back to Dashboard|T Next theme|Q Quit" out_lines
             ;;
     esac
 }
@@ -1306,129 +1566,133 @@ _tg_ui_render_screen() {
     local rows cols
     _tg_ui_get_terminal_size rows cols
 
-    # Header (3 lines) + Footer & Status (4 lines) = 7 lines; body fills rows - 7
-    local body_rows=$(( rows - 7 ))
-    (( body_rows < 15 )) && body_rows=15
+    # Chrome: top border, tab bar, title separator, bottom border, status bar.
+    local body_rows=$(( rows - 5 ))
+    (( body_rows < 12 )) && body_rows=12
+    local iw=$(( cols - 4 ))                 # full-width content
+    local half_l=$(( (cols - 7) / 2 ))       # split content widths
+    local half_r=$(( cols - 7 - half_l ))
 
-    local sw=21
-    local mw=$(( cols - sw - 7 ))
-    local half_l=$(( (mw - 3) / 2 ))
-    local half_r=$(( mw - 3 - half_l ))
+    _UI_FRAME="${_UI_FRAME_PREFIX:-}"
+    _UI_HINT=""
+    _UI_PANEL_TITLE=""
 
-    local now_str db_badge
-    now_str="$(date '+%a, %b %d, %Y %H:%M:%S')"
+    # --- Top border with app name, clock and database badge ---
+    local now_str db_badge db_plain
+    printf -v now_str '%(%a %d %b  %H:%M:%S)T' -1
     if [[ "$_DB_ONLINE" == "true" ]]; then
         if [[ "${_DB_ACTIVE_BACKEND:-postgres}" == "sqlite" ]]; then
-            db_badge="${_UI_CYAN}● SQLite${_UI_RST}"
+            db_badge="${_UI_CYAN}● SQLite${_UI_RST}"; db_plain="● SQLite"
         else
-            db_badge="${_UI_GREEN}● Online${_UI_RST}"
+            db_badge="${_UI_GREEN}● PostgreSQL${_UI_RST}"; db_plain="● PostgreSQL"
         fi
     else
-        db_badge="${_UI_YELLOW}● Offline${_UI_RST}"
+        db_badge="${_UI_YELLOW}● Offline${_UI_RST}"; db_plain="● Offline"
     fi
-
-    local hdr_left="${_UI_GREEN}[TG] Terminal Guardian${_UI_RST} ${_UI_BORDER}|${_UI_RST} ${_UI_DIM}Your Productivity Companion${_UI_RST}"
-    local hdr_right="${_UI_DIM}${now_str}${_UI_RST}  ${db_badge}"
-    local hdr_plain_l hdr_plain_r hdr_gap
-    hdr_plain_l="$(_tg_ui_strip_ansi "$hdr_left")"
-    hdr_plain_r="$(_tg_ui_strip_ansi "$hdr_right")"
-    hdr_gap=$(( cols - 4 - ${#hdr_plain_l} - ${#hdr_plain_r} ))
-    if (( hdr_gap < 1 )); then
-        hdr_left="${_UI_GREEN}[TG] Terminal Guardian${_UI_RST}"
-        hdr_plain_l="$(_tg_ui_strip_ansi "$hdr_left")"
-        hdr_gap=$(( cols - 4 - ${#hdr_plain_l} - ${#hdr_plain_r} ))
-        (( hdr_gap < 1 )) && hdr_gap=1
+    local brand="◆ Terminal Guardian"
+    local right_plain=" ${now_str}  ${db_plain} "
+    local fill=$(( cols - 4 - ${#brand} - 1 - ${#right_plain} - 2 ))
+    if (( fill < 1 )); then
+        printf -v now_str '%(%H:%M)T' -1
+        right_plain=" ${now_str}  ${db_plain} "
+        fill=$(( cols - 4 - ${#brand} - 1 - ${#right_plain} - 2 ))
+        (( fill < 1 )) && fill=1
     fi
+    local rule
+    _tg_ui_rulev rule "─" "$fill"
+    _UI_FRAME+="${_UI_BORDER}╭─ ${_UI_RST}${_UI_ACCENT}${brand}${_UI_RST} ${_UI_BORDER}${rule}${_UI_RST} ${_UI_DIM}${now_str}${_UI_RST}  ${db_badge} ${_UI_BORDER}─╮${_UI_RST}"$'\033[K\n'
 
-    printf '%s┌%s┐%s\033[K\n' "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((cols - 2))")" "$_UI_RST"
-    printf '%s│%s %s%*s%s %s│%s\033[K\n' \
-        "$_UI_BORDER" "$_UI_RST" "$hdr_left" "$hdr_gap" "" "$hdr_right" "$_UI_BORDER" "$_UI_RST"
-    printf '%s├%s┬%s┤%s\033[K\n' \
-        "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((sw + 2))")" "$(_tg_ui_repeat_char "─" "$((mw + 2))")" "$_UI_RST"
+    # --- Tab bar (focus timer on the right while a session is active) ---
+    local tab_right="" tab_right_plain=""
+    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+        local fsecs="$_FOCUS_REMAINING_SEC" ftxt
+        (( fsecs < 0 )) && fsecs=0
+        printf -v ftxt '⏱ %02d:%02d' "$(( fsecs / 60 ))" "$(( fsecs % 60 ))"
+        tab_right_plain="$ftxt"
+        if [[ "$_FOCUS_STATE" == "running" ]]; then
+            tab_right="${_UI_GREEN}${ftxt}${_UI_RST}"
+        else
+            tab_right="${_UI_YELLOW}${ftxt}${_UI_RST}"
+        fi
+    fi
+    local tabs
+    _tg_ui_build_tabbar tabs "$iw" "$active_view" "$tab_right" "$tab_right_plain"
+    _tg_ui_row1 "$tabs" "$iw"
 
-    local -a side_lines=()
-    _tg_ui_build_sidebar_lines "$active_view" "$sw" "$body_rows" side_lines
-
-    local -a main_lines=()
+    local seg_l seg_r seg i
     if [[ "$active_view" == "1" ]]; then
-        # Divide body_rows cleanly across Top (Tasks/System), Middle (Focus/AI = 5), Bottom (Activity)
-        local mid_rows=5
-        local rem_rows=$(( body_rows - mid_rows - 2 ))
-        local act_rows=$(( rem_rows / 3 ))
-        (( act_rows < 4 )) && act_rows=4
-        local top_rows=$(( rem_rows - act_rows ))
-        (( top_rows < 8 )) && top_rows=8
+        # Body = top (tasks | system), mid (focus | ai), bottom (activity),
+        # with two titled separators inside the body.
+        local content=$(( body_rows - 2 ))
+        local mid_rows=3
+        local act_rows=$(( content / 4 ))
+        (( act_rows < 3 )) && act_rows=3
+        local top_rows=$(( content - mid_rows - act_rows ))
+        (( top_rows < 5 )) && top_rows=5
 
         local -a t_lines=() s_lines=() f_lines=() a_lines=() act_lines=()
         _tg_ui_build_tasks_panel "$half_l" "$top_rows" "$selected_idx" t_lines
         _tg_ui_build_system_panel "$half_r" "$top_rows" s_lines
         _tg_ui_build_focus_panel "$half_l" f_lines
         _tg_ui_build_ai_panel "$half_r" a_lines
-        _tg_ui_build_activity_panel "$mw" "$act_rows" act_lines
+        _tg_ui_build_activity_panel "$iw" "$act_rows" act_lines
 
-        local i
+        _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_TASKS"
+        _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" "$_UI_PT_SYSTEM"
+        _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┬${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < top_rows; i++ )); do
-            main_lines+=("$(_tg_ui_pad_visible "${t_lines[i]:-}" "$half_l") ${_UI_BORDER}│${_UI_RST} $(_tg_ui_pad_visible "${s_lines[i]:-}" "$half_r")")
+            _tg_ui_row2 "${t_lines[i]:-}" "${s_lines[i]:-}" "$half_l" "$half_r"
         done
-        main_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$half_l")─┼─$(_tg_ui_repeat_char "─" "$half_r")${_UI_RST}")
 
+        _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_FOCUS"
+        _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" "$_UI_PT_AI"
+        _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┼${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < mid_rows; i++ )); do
-            main_lines+=("$(_tg_ui_pad_visible "${f_lines[i]:-}" "$half_l") ${_UI_BORDER}│${_UI_RST} $(_tg_ui_pad_visible "${a_lines[i]:-}" "$half_r")")
+            _tg_ui_row2 "${f_lines[i]:-}" "${a_lines[i]:-}" "$half_l" "$half_r"
         done
-        main_lines+=("${_UI_BORDER}$(_tg_ui_repeat_char "─" "$mw")${_UI_RST}")
 
+        _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_ACTIVITY"
+        _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" ""
+        _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┴${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < act_rows; i++ )); do
-            main_lines+=("${act_lines[i]:-}")
+            _tg_ui_row1 "${act_lines[i]:-}" "$iw"
         done
+        _UI_HINT="j/k Move|x Done|a Add|e Edit|i Start|d Delete|Space Focus|: Command|T Theme|? Help|Q Quit"
     else
-        _tg_ui_render_subscreen "$active_view" "$mw" "$body_rows" "$selected_idx" "$show_all" "$search_q" main_lines
+        local -a main_lines=()
+        _tg_ui_render_subscreen "$active_view" "$iw" "$body_rows" "$selected_idx" "$show_all" "$search_q" main_lines
+        _tg_ui_titled_segv seg "$(( cols - 2 ))" "$_UI_PANEL_TITLE"
+        _UI_FRAME+="${_UI_BORDER}├${seg}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
+        for (( i = 0; i < body_rows; i++ )); do
+            _tg_ui_row1 "${main_lines[i]:-}" "$iw"
+        done
     fi
 
-    local r
-    for (( r = 0; r < body_rows; r++ )); do
-        _tg_ui_render_box_line "${side_lines[r]:-}" "${main_lines[r]:-}" "$sw" "$mw"
-    done
+    _tg_ui_rulev rule "─" "$(( cols - 2 ))"
+    _UI_FRAME+="${_UI_BORDER}╰${rule}╯${_UI_RST}"$'\033[K\n'
 
-    printf '%s├%s┴%s┤%s\033[K\n' \
-        "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((sw + 2))")" "$(_tg_ui_repeat_char "─" "$((mw + 2))")" "$_UI_RST"
-
-    local footer_left="${_UI_DIM}[1] Dashboard  [2] Tasks  [3] Focus  [4] System  [5] AI  [6] Reports  [A] Alerts  [Tab] Next  [:] Cmd  [?] Help  [Q] Quit${_UI_RST}"
-    local footer_right="${_UI_GREEN_SOFT}> Terminal Guardian v${TG_VERSION}${_UI_RST}"
-    local fp_l fp_r f_gap
-    fp_l="$(_tg_ui_strip_ansi "$footer_left")"
-    fp_r="$(_tg_ui_strip_ansi "$footer_right")"
-    f_gap=$(( cols - 4 - ${#fp_l} - ${#fp_r} ))
-    if (( f_gap < 1 )); then
-        footer_left="${_UI_DIM}[1] Dash [2] Tasks [3] Focus [4] Sys [5] AI [6] Rep [A] Alerts [:] Cmd [?] Help [Q] Quit${_UI_RST}"
-        fp_l="$(_tg_ui_strip_ansi "$footer_left")"
-        f_gap=$(( cols - 4 - ${#fp_l} - ${#fp_r} ))
-    fi
-    if (( f_gap < 1 )); then
-        footer_left="${_UI_DIM}[1]Dash [2]Task [3]Foc [4]Sys [5]AI [6]Rep [A]Alrt [:]Cmd [?]Help [Q]Quit${_UI_RST}"
-        footer_right="${_UI_GREEN_SOFT}> v${TG_VERSION}${_UI_RST}"
-        fp_l="$(_tg_ui_strip_ansi "$footer_left")"
-        fp_r="$(_tg_ui_strip_ansi "$footer_right")"
-        f_gap=$(( cols - 4 - ${#fp_l} - ${#fp_r} ))
-        (( f_gap < 1 )) && f_gap=1
-    fi
-    printf '%s│%s %s%*s%s %s│%s\033[K\n' \
-        "$_UI_BORDER" "$_UI_RST" "$footer_left" "$f_gap" "" "$footer_right" "$_UI_BORDER" "$_UI_RST"
-    printf '%s└%s┘%s\033[K\n' "$_UI_BORDER" "$(_tg_ui_repeat_char "─" "$((cols - 2))")" "$_UI_RST"
-
-    if [[ "${_DB_ACTIVE_BACKEND:-postgres}" == "sqlite" ]]; then
-        printf 'Config: %s | Database: SQLite (%s)' \
-            "$TG_CONFIG_FILE" "$(tg_sqlite_path)"
-    else
-        printf 'Config: %s | Database: %s@%s:%s/%s' \
-            "$TG_CONFIG_FILE" "$TG_DB_USER" "$TG_DB_HOST" "$TG_DB_PORT" "$TG_DB_NAME"
-    fi
+    # --- Status bar: mode badge, message or key hints, model on the right ---
+    local mode=" NORMAL " right_txt right_len body_w body
+    [[ -n "$status_msg" ]] && mode=" INFO "
+    local model="${TG_OLLAMA_MODEL:-auto}"
+    right_txt="${_UI_DIM}◆ ${model}${_UI_RST} "
+    right_len=$(( ${#model} + 3 ))
+    body_w=$(( cols - ${#mode} - 2 - right_len - 1 ))
+    (( body_w < 10 )) && body_w=10
     if [[ -n "$status_msg" ]]; then
-        printf ' | %s%s%s' "$_UI_GREEN" "$status_msg" "$_UI_RST"
+        local m="${status_msg//$'\n'/ }"
+        _tg_ui_truncv m "$m" "$body_w"
+        body="${_UI_GREEN}${m}${_UI_RST}"
+    else
+        _tg_ui_hintv body "$_UI_HINT" "$body_w"
     fi
-    printf '\033[K'
+    _tg_ui_padv body "$body" "$body_w"
+    _UI_FRAME+="${_UI_ACCENT_BG}${mode}${_UI_RST} ${body} ${right_txt}"$'\033[K'
     if [[ ! -t 1 ]]; then
-        printf '\n'
+        _UI_FRAME+=$'\n'
     fi
+    printf '%s%s' "$_UI_FRAME" "${_UI_FRAME_SUFFIX:-}"
+    _UI_FRAME=""
     return 0
 }
 
@@ -1448,7 +1712,7 @@ _tg_ui_prompt() {
     [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
     printf '\r\033[K'
     IFS= read -r -e -p "$label" _reply || _reply=""
-    stty -echo 2>/dev/null || true
+    _tg_ui_tty_raw
     tput civis 2>/dev/null || true
 }
 
@@ -1627,6 +1891,93 @@ _tg_ui_prompt_ai() {
     fi
 }
 
+# --- AI model RAM management from the dashboard ---------------------------
+
+_tg_ui_ai_ready() {
+    if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        _UI_STATUS_MSG="curl and jq are required for AI features."
+        return 1
+    fi
+    if ! _tg_ui_load_ai_modules; then
+        _UI_STATUS_MSG="AI modules unavailable."
+        return 1
+    fi
+    if ! tg_ollama_check_host >/dev/null 2>&1 || ! tg_ollama_is_available; then
+        _UI_STATUS_MSG="Ollama server is not running (start it: tg ai server start)."
+        return 1
+    fi
+}
+
+# Installed model names, one per line, from the cached Ollama query.
+_tg_ui_ai_installed() {
+    _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
+    local _st models _ld
+    IFS=$'\x1f' read -r _st models _ld <<< "$_UI_CACHE_OUT"
+    printf '%s\n' $models
+}
+
+_tg_ui_ai_load() {
+    _tg_ui_ai_ready || return 1
+    local model="${1:-}"
+    if [[ -z "$model" ]]; then
+        tg_ollama_pick_model 2>/dev/null || { _UI_STATUS_MSG="No Ollama model installed."; return 1; }
+        model="$TG_AI_MODEL"
+    fi
+    printf '\r\033[K%sLoading %s into RAM...%s' "$_UI_DIM" "$model" "$_UI_RST"
+    if tg_ollama_load "$model"; then
+        _UI_STATUS_MSG="Loaded ${model} (unloads after ${TG_OLLAMA_KEEP_ALIVE:-5m} idle; U frees it now)."
+    else
+        _UI_STATUS_MSG="Could not load ${model}."
+    fi
+    _UI_CACHE_TS[ollama]=0
+    _tg_ui_flush_input
+}
+
+_tg_ui_ai_unload() {
+    _tg_ui_ai_ready || return 1
+    local freed
+    freed="$(tg_ollama_unload_all 2>/dev/null)"
+    if [[ -n "$freed" ]]; then
+        _UI_STATUS_MSG="Unloaded ${freed//$'\n'/ } — RAM freed."
+    else
+        _UI_STATUS_MSG="No model was loaded; nothing to free."
+    fi
+    _UI_CACHE_TS[ollama]=0
+}
+
+_tg_ui_ai_use() {
+    local model="$1" installed
+    installed="$(_tg_ui_ai_installed)"
+    if ! grep -qxF -e "$model" -e "${model}:latest" <<< "$installed"; then
+        _UI_STATUS_MSG="Model '${model}' is not installed (${installed//$'\n'/ })."
+        return 1
+    fi
+    if tg_config_set_value TG_OLLAMA_MODEL "$model" 2>/dev/null; then
+        _UI_STATUS_MSG="Default model: ${model} (saved)."
+    else
+        TG_OLLAMA_MODEL="$model"
+        _UI_STATUS_MSG="Default model: ${model} (could not save config)."
+    fi
+}
+
+# Cycle the default model through the installed ones.
+_tg_ui_ai_next_model() {
+    local -a list=()
+    local m
+    while IFS= read -r m; do [[ -n "$m" ]] && list+=("$m"); done < <(_tg_ui_ai_installed)
+    if (( ${#list[@]} == 0 )); then
+        _UI_STATUS_MSG="No installed models found (is Ollama running?)."
+        return 1
+    fi
+    local i next="${list[0]}"
+    for (( i = 0; i < ${#list[@]}; i++ )); do
+        if [[ "${list[i]}" == "${TG_OLLAMA_MODEL:-}" ]]; then
+            next="${list[(i + 1) % ${#list[@]}]}"
+        fi
+    done
+    _tg_ui_ai_use "$next"
+}
+
 _tg_ui_run_command_mode() {
     local -n view_ref=$1
     local -n quit_ref=$2
@@ -1672,9 +2023,43 @@ _tg_ui_run_command_mode() {
             esac
             ;;
         system|sys)     view_ref="4" ;;
-        ai)             view_ref="5" ;;
+        ai)
+            view_ref="5"
+            case "${arg1:-}" in
+                "") ;;
+                load)          _tg_ui_ai_load "${rest:-}" ;;
+                unload|stop)   _tg_ui_ai_unload ;;
+                use)
+                    if [[ -z "${rest:-}" ]]; then
+                        _UI_STATUS_MSG="Usage: :ai use <model>"
+                    else
+                        _tg_ui_ai_use "$rest"
+                    fi
+                    ;;
+                *) _UI_STATUS_MSG="Usage: :ai [load [model]|unload|use <model>]" ;;
+            esac
+            ;;
+        theme)
+            if [[ -z "${arg1:-}" ]]; then
+                _UI_STATUS_MSG="Theme: ${TG_UI_THEME:-default} (available: ${_TG_UI_THEMES[*]})"
+            else
+                _tg_ui_set_theme "$arg1"
+            fi
+            ;;
         reports|report) view_ref="6" ;;
         alerts)         view_ref="A" ;;
+        calendar|cal)
+            view_ref="7"
+            if [[ "${arg1:-}" =~ ^([0-9]{4})-(0[1-9]|1[0-2])$ ]]; then
+                _UI_CAL_Y=$(( 10#${BASH_REMATCH[1]} ))
+                _UI_CAL_M=$(( 10#${BASH_REMATCH[2]} ))
+                _tg_ui_cal_shift_months 0
+            elif [[ "${arg1:-}" == "today" ]]; then
+                _tg_ui_cal_today
+            elif [[ -n "${arg1:-}" ]]; then
+                _UI_STATUS_MSG="Usage: :calendar [YYYY-MM|today]"
+            fi
+            ;;
         help)           view_ref="?" ;;
         refresh)        _tg_ui_cache_clear; _UI_STATUS_MSG="Refreshed." ;;
         task)
@@ -1713,10 +2098,19 @@ _tg_ui_run_command_mode() {
     esac
 }
 
+# Read one key (or TICK after the timeout, default 1s). A key stashed in
+# _UI_PENDING_KEY by _tg_ui_drain_moves is returned first.
+_UI_PENDING_KEY=""
 _tg_ui_read_key() {
     local -n out_key=$1
+    local timeout="${2:-1}"
     local ch seq
-    if ! IFS= read -rsn1 -t 1 ch; then
+    if [[ -n "$_UI_PENDING_KEY" ]]; then
+        out_key="$_UI_PENDING_KEY"
+        _UI_PENDING_KEY=""
+        return 0
+    fi
+    if ! IFS= read -rsn1 -t "$timeout" ch; then
         out_key="TICK"
         return 0
     fi
@@ -1738,6 +2132,136 @@ _tg_ui_read_key() {
     else
         out_key="$ch"
     fi
+}
+
+# Key auto-repeat (~30-50/s) is faster than a full redraw. Instead of drawing
+# one frame per queued key (the selection then keeps sliding after the key is
+# released), consume every movement key already waiting and apply them as one
+# move. The first non-movement key is kept for the next loop iteration.
+#   _tg_ui_drain_moves <dy_var> <dx_var>
+_tg_ui_drain_moves() {
+    local -n _dm_dy=$1
+    local -n _dm_dx=$2
+    local _dm_k _dm_n=0
+    while (( _dm_n < 500 )) && read -t 0 2>/dev/null; do
+        _dm_n=$(( _dm_n + 1 ))
+        _tg_ui_read_key _dm_k 0.02
+        case "$_dm_k" in
+            j|DOWN)  _dm_dy=$(( _dm_dy + 1 )) ;;
+            k|UP)    _dm_dy=$(( _dm_dy - 1 )) ;;
+            l|RIGHT) _dm_dx=$(( _dm_dx + 1 )) ;;
+            h|LEFT)  _dm_dx=$(( _dm_dx - 1 )) ;;
+            TICK)    break ;;
+            *)       _UI_PENDING_KEY="$_dm_k"; break ;;
+        esac
+    done
+}
+
+# Apply a (coalesced) movement key. Uses the caller's active_view and
+# selected_idx (dynamic scope from tg_ui_dashboard).
+_tg_ui_handle_move() {
+    local dy=0 dx=0
+    case "$1" in
+        j|DOWN)  dy=1 ;;
+        k|UP)    dy=-1 ;;
+        l|RIGHT) dx=1 ;;
+        h|LEFT)  dx=-1 ;;
+    esac
+    _tg_ui_drain_moves dy dx
+
+    if [[ "$active_view" == "7" ]]; then
+        _tg_ui_cal_shift_days $(( dy * 7 + dx ))
+        return 0
+    fi
+    (( dy == 0 )) && return 0
+    local n=${#_UI_TASK_ROWS[@]}
+    (( n == 0 )) && return 0
+    selected_idx=$(( selected_idx + dy ))
+    (( selected_idx < 0 )) && selected_idx=0
+    (( selected_idx > n - 1 )) && selected_idx=$(( n - 1 ))
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Calendar view [7] state
+# ---------------------------------------------------------------------------
+
+_UI_CAL_Y=0
+_UI_CAL_M=0
+_UI_CAL_D=0
+
+_tg_ui_cal_today() {
+    local ty tm td
+    printf -v ty '%(%Y)T' -1
+    printf -v tm '%(%m)T' -1
+    printf -v td '%(%d)T' -1
+    _UI_CAL_Y=$(( 10#$ty )); _UI_CAL_M=$(( 10#$tm )); _UI_CAL_D=$(( 10#$td ))
+}
+
+_tg_ui_cal_shift_days() {
+    local delta="$1" n
+    (( delta == 0 )) && return 0
+    _tg_cal_to_days n "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D"
+    _tg_cal_from_days $(( n + delta )) _UI_CAL_Y _UI_CAL_M _UI_CAL_D
+}
+
+# Move by whole months, keeping the day when possible (Jan 31 -> Feb 28).
+_tg_ui_cal_shift_months() {
+    local idx=$(( _UI_CAL_Y * 12 + _UI_CAL_M - 1 + $1 )) dim
+    _UI_CAL_Y=$(( idx / 12 ))
+    _UI_CAL_M=$(( idx % 12 + 1 ))
+    _tg_cal_days_in_month dim "$_UI_CAL_Y" "$_UI_CAL_M"
+    (( _UI_CAL_D > dim )) && _UI_CAL_D=$dim
+    return 0
+}
+
+_tg_ui_cal_selected_date() {
+    local -n _sd_out=$1
+    printf -v _sd_out '%04d-%02d-%02d' "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D"
+}
+
+# Add a task due on the selected calendar day.
+_tg_ui_cal_add_task() {
+    if [[ "$_DB_ONLINE" != "true" ]]; then
+        _UI_STATUS_MSG="Database offline; cannot add task."
+        return 1
+    fi
+    local day title priority time_part deadline
+    _tg_ui_cal_selected_date day
+    _tg_ui_prompt title "New task due ${day} (blank cancels): "
+    if [[ -z "${title//[[:space:]]/}" ]]; then
+        _UI_STATUS_MSG="Cancelled."
+        return 0
+    fi
+    _tg_ui_prompt priority "Priority [low|medium|high|critical] (medium): "
+    [[ -z "${priority//[[:space:]]/}" ]] && priority="medium"
+    _tg_ui_prompt time_part "Time HH:MM (blank = end of day): "
+    time_part="$(tg_trim "$time_part")"
+    deadline="$day"
+    if [[ -n "$time_part" ]]; then
+        if [[ ! "$time_part" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+            _UI_STATUS_MSG="Invalid time '${time_part}' (use HH:MM)."
+            return 1
+        fi
+        deadline="${day}T${time_part}"
+    fi
+    _tg_ui_ensure_task_modules
+    _tg_ui_run_action tg_task_add "$title" --priority "$(tg_trim "$priority")" --deadline "$deadline" </dev/null
+}
+
+# Put the terminal in non-canonical, no-echo mode for the dashboard, so
+# pending input is visible to 'read -t 0' and keys are never line-buffered.
+_tg_ui_tty_raw() {
+    stty -echo -icanon min 1 time 0 2>/dev/null || true
+}
+
+# Discard keys typed while the UI was busy (e.g. waiting on the AI).
+_tg_ui_flush_input() {
+    local _fi_c
+    while read -t 0 2>/dev/null; do
+        IFS= read -rsn1 -t 0.01 _fi_c || break
+    done
+    _UI_PENDING_KEY=""
 }
 
 # Reload task/activity data with the limits and filters appropriate for a view.
@@ -1779,6 +2303,8 @@ EOF
     _tg_ui_collect_system_metrics
     _tg_ui_collect_db_data 8 "false" ""
     _tg_ui_focus_init
+    _tg_ui_cal_today
+    _tg_ui_sync_cal_colors
 
     if [[ "$once" == "true" || ! -t 0 || ! -t 1 ]]; then
         _tg_ui_render_screen "1" "0" "" "false" ""
@@ -1797,7 +2323,7 @@ EOF
     local tick_counter=0 backend_ticks=0
     local quit_requested="false"
     local key=""
-    local -a view_cycle=(1 2 3 4 5 6 A)
+    local -a view_cycle=(1 2 3 4 5 6 7 A)
 
     # The dashboard runs without errexit: a failing query must never kill the TUI.
     set +e
@@ -1814,8 +2340,12 @@ EOF
 
     tput smcup 2>/dev/null || true
     tput civis 2>/dev/null || true
-    stty -echo 2>/dev/null || true
+    _tg_ui_tty_raw
     printf '\033[2J'
+    # Each frame is one write: home the cursor, draw, clear leftovers, wrapped
+    # in synchronized-update mode (ignored by terminals that lack it).
+    local _UI_FRAME_PREFIX=$'\033[?2026h\033[H'
+    local _UI_FRAME_SUFFIX=$'\033[J\033[?2026l'
 
     while [[ "$quit_requested" != "true" ]]; do
         # Keep the selection within the loaded rows.
@@ -1824,9 +2354,7 @@ EOF
         fi
         (( selected_idx < 0 )) && selected_idx=0
 
-        printf '\033[H'
         _tg_ui_render_screen "$active_view" "$selected_idx" "$_UI_STATUS_MSG" "$show_all_tasks" "$search_query"
-        printf '\033[J'
 
         _tg_ui_read_key key
         [[ "$quit_requested" == "true" ]] && break
@@ -1861,7 +2389,7 @@ EOF
                     quit_requested="true"
                 fi
                 ;;
-            1|3|4|5|6|A|'?')
+            1|3|4|5|6|7|A|'?')
                 active_view="$key"
                 [[ "$key" == "1" ]] && _tg_ui_refresh_data "1" "false" ""
                 ;;
@@ -1884,21 +2412,19 @@ EOF
                 _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 selected_idx=0
                 ;;
-            j|DOWN)
-                if (( ${#_UI_TASK_ROWS[@]} > 0 && selected_idx < ${#_UI_TASK_ROWS[@]} - 1 )); then
-                    selected_idx=$(( selected_idx + 1 ))
-                fi
-                ;;
-            k|UP)
-                if [[ "$active_view" == "A" && "$key" == "k" ]]; then
+            k)
+                if [[ "$active_view" == "A" ]]; then
                     if declare -F tg_load_module >/dev/null 2>&1; then
                         tg_load_module "alerts/rules.sh"
                         tg_load_module "alerts/checker.sh"
                         _tg_ui_run_action tg_alerts_ack all
                     fi
-                elif (( selected_idx > 0 )); then
-                    selected_idx=$(( selected_idx - 1 ))
+                else
+                    _tg_ui_handle_move "$key"
                 fi
+                ;;
+            j|DOWN|UP|h|l|LEFT|RIGHT)
+                _tg_ui_handle_move "$key"
                 ;;
             g) selected_idx=0 ;;
             G) selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 )) ;;
@@ -1915,7 +2441,9 @@ EOF
                 fi
                 ;;
             a)
-                if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+                if [[ "$active_view" == "7" ]]; then
+                    _tg_ui_cal_add_task
+                elif [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
                     _tg_ui_quick_add_task
                     _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
@@ -1978,8 +2506,16 @@ EOF
                     _UI_STATUS_MSG="Next focus session: ${_FOCUS_PLANNED_MIN}m."
                 fi
                 ;;
+            '['|'<')
+                [[ "$active_view" == "7" ]] && _tg_ui_cal_shift_months -1
+                ;;
+            ']'|'>')
+                [[ "$active_view" == "7" ]] && _tg_ui_cal_shift_months 1
+                ;;
             t)
-                if [[ "$active_view" == "3" && "$_DB_ONLINE" == "true" ]]; then
+                if [[ "$active_view" == "7" ]]; then
+                    _tg_ui_cal_today
+                elif [[ "$active_view" == "3" && "$_DB_ONLINE" == "true" ]]; then
                     local tid ttitle=""
                     _tg_ui_prompt tid "Task ID to focus on (blank clears): "
                     tid="$(tg_trim "$tid")"
@@ -2013,6 +2549,8 @@ EOF
                     else
                         _tg_ui_prompt_ai ask
                     fi
+                    # Drop keys pressed while waiting for the model.
+                    _tg_ui_flush_input
                 fi
                 ;;
             c)
@@ -2029,6 +2567,26 @@ EOF
                     _UI_STATUS_MSG="${check_out##*$'\n'}"
                     _tg_ui_cache_clear
                 fi
+                ;;
+            m)
+                [[ "$active_view" == "5" ]] && _tg_ui_ai_next_model
+                ;;
+            L)
+                [[ "$active_view" == "5" ]] && _tg_ui_ai_load
+                ;;
+            U)
+                if [[ "$active_view" == "5" || "$active_view" == "1" ]]; then
+                    _tg_ui_ai_unload
+                fi
+                ;;
+            T)
+                local ti nt="${_TG_UI_THEMES[0]}"
+                for (( ti = 0; ti < ${#_TG_UI_THEMES[@]}; ti++ )); do
+                    if [[ "${_TG_UI_THEMES[ti]}" == "${TG_UI_THEME:-default}" ]]; then
+                        nt="${_TG_UI_THEMES[(ti + 1) % ${#_TG_UI_THEMES[@]}]}"
+                    fi
+                done
+                _tg_ui_set_theme "$nt"
                 ;;
             :)
                 _tg_ui_run_command_mode active_view quit_requested
