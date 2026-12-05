@@ -15,8 +15,10 @@ tg_focus_usage() {
 Usage: tg focus <subcommand> [options]
 
 Subcommands:
-  start [--task <id>] [--minutes <n>] [--watch]
-                     Start a focus session (default length: TG_FOCUS_MINUTES)
+  start [--task <id>] [--minutes <n>|--preset <name>] [--watch]
+                     Start a focus session (default length: TG_FOCUS_MINUTES).
+                     Minutes: any length from 1 to 600. Presets: quick (15),
+                     pomodoro (25), deep (50), long (90), or TG_FOCUS_PRESETS.
   status             Show the active session and time remaining
   watch              Show a live countdown (Ctrl+C leaves the session running)
   pause              Pause the active focus session
@@ -26,6 +28,15 @@ Subcommands:
                      was reached, otherwise interrupted; --cancel discards it)
   history [--limit <n>] [--task <id>]
                      Show recent focus sessions with totals
+  break [--minutes <n>] [--long]
+                     Start a break timer now (it starts automatically after a
+                     completed session when TG_AUTO_BREAK=true)
+  skip               End the current break
+  presets            List the focus length presets
+
+Breaks: TG_BREAK_MINUTES (short), TG_LONG_BREAK_MINUTES after every
+TG_LONG_BREAK_EVERY completed sessions. A sound plays when a session or break
+ends (TG_SOUND_ENABLED, TG_SOUND_FILE).
 EOF
 }
 
@@ -119,6 +130,170 @@ _tg_focus_notify() {
 }
 
 # ---------------------------------------------------------------------------
+# Lengths and presets
+# ---------------------------------------------------------------------------
+
+# Presets as "name:minutes" words. TG_FOCUS_PRESETS may list minutes and/or
+# name:minutes pairs separated by spaces or commas, e.g. "25 50 exam:120".
+tg_focus_presets() {
+    local spec="${TG_FOCUS_PRESETS:-quick:15 pomodoro:25 deep:50 long:90}"
+    local item name mins
+    for item in ${spec//,/ }; do
+        if [[ "$item" =~ ^([A-Za-z][A-Za-z0-9_-]*):([1-9][0-9]*)$ ]]; then
+            name="${BASH_REMATCH[1],,}"; mins="${BASH_REMATCH[2]}"
+        elif [[ "$item" =~ ^[1-9][0-9]*$ ]]; then
+            mins="$item"
+            case "$mins" in
+                15) name="quick" ;; 25) name="pomodoro" ;; 50) name="deep" ;; 90) name="long" ;;
+                *)  name="${mins}m" ;;
+            esac
+        else
+            continue
+        fi
+        (( mins <= 600 )) && printf '%s:%s\n' "$name" "$mins"
+    done
+}
+
+# Turn "37", "37m", "1h30", "1h", "pomodoro" into minutes (1-600) on stdout.
+tg_focus_resolve_minutes() {
+    local input="${1,,}" mins="" line
+    input="${input// /}"
+    if [[ "$input" =~ ^([0-9]+)m?$ ]]; then
+        mins=$(( 10#${BASH_REMATCH[1]} ))
+    elif [[ "$input" =~ ^([0-9]+)h(([0-9]+)m?)?$ ]]; then
+        mins=$(( 10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[3]:-0} ))
+    else
+        while IFS= read -r line; do
+            [[ "${line%%:*}" == "$input" ]] && mins="${line#*:}"
+        done < <(tg_focus_presets)
+    fi
+    if [[ -z "$mins" ]] || (( mins < 1 || mins > 600 )); then
+        tg_log_error "Invalid focus length '$1': use 1-600 minutes (e.g. 37, 1h30) or a preset ($(tg_focus_presets | cut -d: -f1 | tr '\n' ' '))."
+        return "$TG_EXIT_VALIDATION"
+    fi
+    printf '%s' "$mins"
+}
+
+# ---------------------------------------------------------------------------
+# Sound
+# ---------------------------------------------------------------------------
+
+# Play a short sound in the background: tg_focus_sound <focus|break>
+tg_focus_sound() {
+    [[ "${TG_SOUND_ENABLED:-true}" == "true" ]] || return 0
+    local kind="${1:-focus}" file="${TG_SOUND_FILE:-}" dir="/usr/share/sounds/freedesktop/stereo"
+    if [[ -z "$file" || ! -r "$file" ]]; then
+        if [[ "$kind" == "break" ]]; then
+            file="$dir/alarm-clock-elapsed.oga"
+        else
+            file="$dir/complete.oga"
+        fi
+        [[ -r "$file" ]] || file="$dir/bell.oga"
+    fi
+    local player
+    for player in pw-play paplay canberra-gtk-play; do
+        command -v "$player" >/dev/null 2>&1 || continue
+        [[ -r "$file" ]] || break
+        if [[ "$player" == "canberra-gtk-play" ]]; then
+            ( canberra-gtk-play -f "$file" >/dev/null 2>&1 & )
+        else
+            ( "$player" "$file" >/dev/null 2>&1 & )
+        fi
+        return 0
+    done
+    # No player or sound file: ring the terminal bell if we have a terminal.
+    if [[ -w /dev/tty ]]; then
+        printf '\a' > /dev/tty 2>/dev/null || true
+    fi
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Breaks (file-backed like sessions: "$TG_STATE_DIR/focus_break")
+# ---------------------------------------------------------------------------
+
+tg_break_state_file() {
+    printf '%s/focus_break' "${TG_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/terminal-guardian}"
+}
+
+# Load the break into _BR_KIND (short|long), _BR_MIN, _BR_START, _BR_REMAINING.
+# Returns 1 when there is no break.
+tg_break_load() {
+    _BR_KIND=""; _BR_MIN=0; _BR_START=0; _BR_REMAINING=0
+    local file key val
+    file="$(tg_break_state_file)"
+    [[ -f "$file" ]] || return 1
+    while IFS='=' read -r key val; do
+        case "$key" in
+            kind)    [[ "$val" == "short" || "$val" == "long" ]] && _BR_KIND="$val" ;;
+            minutes) [[ "$val" =~ ^[1-9][0-9]*$ ]] && _BR_MIN="$val" ;;
+            start)   [[ "$val" =~ ^[0-9]+$ ]] && _BR_START="$val" ;;
+            *) ;;
+        esac
+    done < "$file"
+    if [[ -z "$_BR_KIND" ]] || (( _BR_MIN <= 0 || _BR_START <= 0 )); then
+        rm -f "$file"
+        return 1
+    fi
+    local now
+    now="$(tg_now_epoch)"
+    _BR_REMAINING=$(( _BR_START + _BR_MIN * 60 - now ))
+    (( _BR_REMAINING < 0 )) && _BR_REMAINING=0
+    return 0
+}
+
+#   tg_break_start [minutes] [short|long]
+tg_break_start() {
+    local kind="${2:-short}" mins="${1:-}"
+    if [[ -z "$mins" ]]; then
+        if [[ "$kind" == "long" ]]; then mins="${TG_LONG_BREAK_MINUTES:-20}"; else mins="${TG_BREAK_MINUTES:-10}"; fi
+    fi
+    tg_validate_positive_int "$mins" "break minutes" || return $?
+    local file
+    file="$(tg_break_state_file)"
+    mkdir -p "$(dirname "$file")"
+    ( umask 077; printf 'kind=%s\nminutes=%s\nstart=%s\n' "$kind" "$mins" "$(tg_now_epoch)" > "$file.tmp" ) \
+        && mv -f "$file.tmp" "$file"
+    tg_break_load
+}
+
+tg_break_clear() {
+    rm -f "$(tg_break_state_file)"
+    _BR_KIND=""; _BR_MIN=0; _BR_START=0; _BR_REMAINING=0
+}
+
+# End the break if its time is up (notify + sound). Returns 0 when it ended now.
+tg_break_check() {
+    tg_break_load || return 1
+    (( _BR_REMAINING <= 0 )) || return 1
+    local kind="$_BR_KIND" mins="$_BR_MIN"
+    tg_break_clear
+    _BR_LAST_KIND="$kind"
+    _tg_focus_notify "Break is over" "Your ${mins}-minute ${kind} break is done. Ready for the next focus session?"
+    tg_focus_sound break
+    return 0
+}
+
+# Completed sessions today (local time), for the long-break rhythm.
+_tg_focus_completed_today() {
+    tg_db_select "
+        SELECT COUNT(*) FROM focus_sessions
+        WHERE status = 'completed' AND started_at::date = CURRENT_DATE;" "
+        SELECT COUNT(*) FROM focus_sessions
+        WHERE status = 'completed' AND date(started_at, 'localtime') = date('now', 'localtime');" 2>/dev/null \
+        | head -n 1
+}
+
+# Which break comes next after a completed session: prints "short" or "long".
+tg_focus_next_break_kind() {
+    local every="${TG_LONG_BREAK_EVERY:-4}" done_n
+    [[ "$every" =~ ^[1-9][0-9]*$ ]] || every=4
+    done_n="$(_tg_focus_completed_today)"
+    [[ "$done_n" =~ ^[0-9]+$ ]] || done_n=0
+    if (( done_n > 0 && done_n % every == 0 )); then printf 'long'; else printf 'short'; fi
+}
+
+# ---------------------------------------------------------------------------
 # Persistence
 # ---------------------------------------------------------------------------
 
@@ -133,6 +308,7 @@ _tg_focus_lookup_task_title() {
 # Begin a session: tg_focus_begin <task_id|""> <minutes>
 tg_focus_begin() {
     local task_id="$1" minutes="$2"
+    tg_break_clear
 
     if tg_focus_load; then
         tg_log_error "A focus session is already ${_FS_STATE} (#${_FS_ID:-?}). Stop it first with 'tg focus stop'."
@@ -270,8 +446,18 @@ tg_focus_autocomplete() {
     (( _FS_REMAINING <= 0 )) || return 1
 
     tg_focus_end "completed" || return 1
-    local brk="${TG_BREAK_MINUTES:-10}"
-    _tg_focus_notify "Focus complete" "Great work${_FS_LAST_TITLE:+ on \"$_FS_LAST_TITLE\"}: $(tg_format_duration "$_FS_LAST_ELAPSED") focused. Take a ${brk}-minute break."
+    local kind brk
+    kind="$(tg_focus_next_break_kind)"
+    if [[ "$kind" == "long" ]]; then brk="${TG_LONG_BREAK_MINUTES:-20}"; else brk="${TG_BREAK_MINUTES:-10}"; fi
+    _FS_LAST_BREAK_KIND="$kind"
+    _FS_LAST_BREAK_MIN="$brk"
+    local tail="Take a ${brk}-minute ${kind} break."
+    if [[ "${TG_AUTO_BREAK:-true}" == "true" ]]; then
+        tg_break_start "$brk" "$kind" >/dev/null 2>&1 || true
+        tail="Your ${brk}-minute ${kind} break has started."
+    fi
+    _tg_focus_notify "Focus complete" "Great work${_FS_LAST_TITLE:+ on \"$_FS_LAST_TITLE\"}: $(tg_format_duration "$_FS_LAST_ELAPSED") focused. ${tail}"
+    tg_focus_sound focus
     return 0
 }
 
@@ -305,9 +491,22 @@ tg_focus_watch() {
     printf 'Watching focus session #%s (Ctrl+C to stop watching; the session keeps running)\n' "$_FS_ID"
     while [[ "$interrupted" != "true" ]]; do
         if tg_focus_autocomplete; then
-            printf '\r\033[K%sFocus session complete!%s %s focused. Take a %s-minute break.\n' \
-                "$C_GREEN" "$C_RST" "$(tg_format_duration "$_FS_LAST_ELAPSED")" "${TG_BREAK_MINUTES:-10}"
-            printf '\a'
+            printf '\r\033[K%sFocus session complete!%s %s focused.\n' \
+                "$C_GREEN" "$C_RST" "$(tg_format_duration "$_FS_LAST_ELAPSED")"
+            if tg_break_load; then
+                printf '%s-minute %s break started (Ctrl+C to stop watching).\n' "$_BR_MIN" "$_BR_KIND"
+                while [[ "$interrupted" != "true" ]]; do
+                    if tg_break_check; then
+                        printf '\r\033[K%sBreak is over.%s Start the next session: tg focus start\n' "$C_GREEN" "$C_RST"
+                        break
+                    fi
+                    tg_break_load || break
+                    printf '\r\033[K  BREAK  %02d:%02d remaining' $(( _BR_REMAINING / 60 )) $(( _BR_REMAINING % 60 ))
+                    sleep 1 || true
+                done
+            else
+                printf 'Take a %s-minute break.\n' "${_FS_LAST_BREAK_MIN:-${TG_BREAK_MINUTES:-10}}"
+            fi
             break
         fi
         tg_focus_load || { printf '\r\033[KSession ended elsewhere.\n'; break; }
@@ -329,9 +528,10 @@ tg_focus_start_cmd() {
             -t|--task)
                 [[ $# -ge 2 ]] || { tg_log_error "Option $1 requires a task ID."; return "$TG_EXIT_USAGE"; }
                 task_id="$2"; shift 2 ;;
-            -m|--minutes)
-                [[ $# -ge 2 ]] || { tg_log_error "Option $1 requires a number of minutes."; return "$TG_EXIT_USAGE"; }
-                minutes="$2"; shift 2 ;;
+            -m|--minutes|-p|--preset)
+                [[ $# -ge 2 ]] || { tg_log_error "Option $1 requires minutes or a preset name."; return "$TG_EXIT_USAGE"; }
+                minutes="$(tg_focus_resolve_minutes "$2")" || return $?
+                shift 2 ;;
             -w|--watch) watch="true"; shift ;;
             -*) tg_log_error "Unknown option for focus start: $1"; return "$TG_EXIT_USAGE" ;;
             *)
@@ -457,10 +657,16 @@ tg_focus_cmd() {
             ;;
         status)
             if tg_focus_autocomplete; then
-                printf 'Focus session completed: %s focused%s. Take a %s-minute break.\n' \
-                    "$(tg_format_duration "$_FS_LAST_ELAPSED")" "${_FS_LAST_TITLE:+ on \"$_FS_LAST_TITLE\"}" "${TG_BREAK_MINUTES:-10}"
+                printf 'Focus session completed: %s focused%s. %s-minute %s break.\n' \
+                    "$(tg_format_duration "$_FS_LAST_ELAPSED")" "${_FS_LAST_TITLE:+ on \"$_FS_LAST_TITLE\"}" \
+                    "${_FS_LAST_BREAK_MIN:-${TG_BREAK_MINUTES:-10}}" "${_FS_LAST_BREAK_KIND:-short}"
             elif tg_focus_load; then
                 _tg_focus_print_status
+            elif tg_break_check; then
+                printf 'Break is over. Start the next session: tg focus start\n'
+            elif tg_break_load; then
+                printf 'On a %s break: %02d:%02d left of %s min. End it with: tg focus skip\n' \
+                    "$_BR_KIND" $(( _BR_REMAINING / 60 )) $(( _BR_REMAINING % 60 )) "$_BR_MIN"
             else
                 printf 'No active focus session. Start one with: tg focus start [--task <id>] [--minutes <n>]\n'
             fi
@@ -481,6 +687,40 @@ tg_focus_cmd() {
             ;;
         history|log)
             tg_focus_history "$@"
+            ;;
+        break)
+            local bmin="" bkind="short"
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    -m|--minutes)
+                        [[ $# -ge 2 ]] || { tg_log_error "Option $1 requires minutes."; return "$TG_EXIT_USAGE"; }
+                        bmin="$(tg_focus_resolve_minutes "$2")" || return $?
+                        shift 2 ;;
+                    -l|--long) bkind="long"; shift ;;
+                    *) tg_log_error "Unknown option for focus break: $1"; return "$TG_EXIT_USAGE" ;;
+                esac
+            done
+            if tg_focus_load; then
+                tg_log_error "A focus session is active; stop it first (tg focus stop)."
+                return "$TG_EXIT_ERROR"
+            fi
+            tg_break_start "$bmin" "$bkind" || return $?
+            printf 'Started a %s-minute %s break.\n' "$_BR_MIN" "$_BR_KIND"
+            ;;
+        skip|skip-break)
+            if tg_break_load; then
+                tg_break_clear
+                printf 'Break ended.\n'
+            else
+                printf 'No break is running.\n'
+            fi
+            ;;
+        presets)
+            local pl
+            while IFS= read -r pl; do
+                printf '  %-10s %4s min\n' "${pl%%:*}" "${pl#*:}"
+            done < <(tg_focus_presets)
+            printf 'Default: %s min (TG_FOCUS_MINUTES). Use: tg focus start --preset <name> or --minutes <n>\n' "${TG_FOCUS_MINUTES:-50}"
             ;;
         *)
             tg_log_error "Unknown focus subcommand: $subcmd"

@@ -734,6 +734,67 @@ _tg_ui_focus_sync() {
         _FOCUS_SESSION_MIN="$_FOCUS_PLANNED_MIN"
         _FOCUS_SESSION_TITLE=""
     fi
+    # Break timer (only when no session is active).
+    _BREAK_ACTIVE="false"
+    if [[ "$_FOCUS_STATE" == "idle" ]] && declare -F tg_break_load >/dev/null 2>&1 && tg_break_load 2>/dev/null; then
+        _BREAK_ACTIVE="true"
+    fi
+}
+
+# Set the next session length (1-600 min): _tg_ui_focus_set_len <minutes>
+_tg_ui_focus_set_len() {
+    local m="$1"
+    (( m < 1 )) && m=1
+    (( m > 600 )) && m=600
+    _FOCUS_PLANNED_MIN="$m"
+    _tg_ui_focus_sync
+    _UI_STATUS_MSG="Next focus session: ${m} min."
+    [[ "$_FOCUS_STATE" != "idle" ]] && _UI_STATUS_MSG+=" (the running session keeps its length)"
+}
+
+# Ask for a length: any minutes (37, 1h30) or a preset name.
+_tg_ui_focus_prompt_len() {
+    local answer mins err
+    _tg_ui_prompt answer "Focus length — minutes (1-600, e.g. 37 or 1h30) or preset ($(tg_focus_presets | cut -d: -f1 | tr '\n' ' ')): "
+    answer="$(tg_trim "$answer")"
+    [[ -z "$answer" ]] && { _UI_STATUS_MSG="Cancelled."; return 0; }
+    if mins="$(tg_focus_resolve_minutes "$answer" 2>&1)"; then
+        _tg_ui_focus_set_len "$mins"
+    else
+        err="$(_tg_ui_clean_err "$mins")"
+        _UI_STATUS_MSG="$err"
+    fi
+}
+
+# Cycle through the presets.
+_tg_ui_focus_next_preset() {
+    local -a names=() mins=()
+    local line i next=0
+    while IFS= read -r line; do
+        names+=("${line%%:*}"); mins+=("${line#*:}")
+    done < <(tg_focus_presets)
+    (( ${#mins[@]} == 0 )) && return 0
+    for (( i = 0; i < ${#mins[@]}; i++ )); do
+        if (( mins[i] == _FOCUS_PLANNED_MIN )); then
+            next=$(( (i + 1) % ${#mins[@]} ))
+        fi
+    done
+    _tg_ui_focus_set_len "${mins[next]}"
+    _UI_STATUS_MSG="Preset ${names[next]}: next focus session ${mins[next]} min."
+}
+
+_tg_ui_focus_break_start() {
+    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+        _UI_STATUS_MSG="Stop the focus session first (S), then take a break."
+        return 1
+    fi
+    local kind="${1:-short}"
+    if tg_break_start "" "$kind" >/dev/null 2>&1; then
+        _UI_STATUS_MSG="${_BR_MIN}-minute ${kind} break started. Space skips it and starts focusing."
+    else
+        _UI_STATUS_MSG="Could not start the break."
+    fi
+    _tg_ui_focus_sync
 }
 
 # Title shown in focus panels: the running session's task, else the chosen/top task.
@@ -761,9 +822,15 @@ _tg_ui_clean_err() {
 
 _tg_ui_focus_tick() {
     if tg_focus_autocomplete 2>/dev/null; then
-        _UI_STATUS_MSG="Focus session complete: $(tg_format_duration "$_FS_LAST_ELAPSED") focused. Take a ${TG_BREAK_MINUTES:-10}-minute break."
+        _UI_STATUS_MSG="Focus session complete: $(tg_format_duration "$_FS_LAST_ELAPSED") focused."
+        if [[ "${TG_AUTO_BREAK:-true}" == "true" ]]; then
+            _UI_STATUS_MSG+=" ${_FS_LAST_BREAK_MIN}-minute ${_FS_LAST_BREAK_KIND} break started."
+        else
+            _UI_STATUS_MSG+=" Take a ${_FS_LAST_BREAK_MIN}-minute ${_FS_LAST_BREAK_KIND} break (b)."
+        fi
         _tg_ui_cache_clear
-        printf '\a'
+    elif declare -F tg_break_check >/dev/null 2>&1 && tg_break_check 2>/dev/null; then
+        _UI_STATUS_MSG="Break is over. Press Space to start the next ${_FOCUS_PLANNED_MIN}-minute session."
     fi
     _tg_ui_focus_sync
 }
@@ -771,6 +838,9 @@ _tg_ui_focus_tick() {
 _tg_ui_focus_start_or_toggle() {
     _tg_ui_focus_sync
     local err=""
+    if [[ "$_BREAK_ACTIVE" == "true" ]]; then
+        tg_break_clear
+    fi
 
     case "$_FOCUS_STATE" in
         idle)
@@ -799,6 +869,12 @@ _tg_ui_focus_start_or_toggle() {
 
 _tg_ui_focus_stop() {
     _tg_ui_focus_sync
+    if [[ "$_FOCUS_STATE" == "idle" && "$_BREAK_ACTIVE" == "true" ]]; then
+        tg_break_clear
+        _tg_ui_focus_sync
+        _UI_STATUS_MSG="Break ended."
+        return 0
+    fi
     if [[ "$_FOCUS_STATE" == "idle" ]]; then
         _UI_STATUS_MSG="No focus session running."
         return 0
@@ -848,6 +924,29 @@ _tg_ui_out() {
     # shellcheck disable=SC2059
     printf -v _o_s "$@"
     _UI_FRAME+="$_o_s"
+}
+
+# Large 3-row clock digits: _tg_ui_bigclockv <array_var> "MM:SS"
+_UI_BIG_DIGITS=(
+    "█▀█|█ █|█▄█" "▀█ | █ |▄█▄" "▀▀█|█▀▀|█▄▄" "▀▀█| ▀█|▄▄█" "█ █|▀▀█|  █"
+    "█▀▀|▀▀█|▄▄█" "█▀▀|█▀█|█▄█" "▀▀█|  █|  █" "█▀█|█▀█|█▄█" "█▀█|▀▀█|▄▄█"
+)
+_tg_ui_bigclockv() {
+    local -n _bc_out=$1
+    local text="$2" i ch glyph r0="" r1="" r2=""
+    for (( i = 0; i < ${#text}; i++ )); do
+        ch="${text:i:1}"
+        if [[ "$ch" == ":" ]]; then
+            r0+="   "; r1+=" ▀ "; r2+=" ▀ "
+            continue
+        fi
+        glyph="${_UI_BIG_DIGITS[ch]}"
+        r0+="${glyph%%|*} "
+        glyph="${glyph#*|}"
+        r1+="${glyph%%|*} "
+        r2+="${glyph#*|} "
+    done
+    _bc_out=("$r0" "$r1" "$r2")
 }
 
 # Box rows. Split: "│ L │ R │"; full width: "│ C │".
@@ -1047,9 +1146,22 @@ _tg_ui_build_focus_panel() {
             ;;
         *)
             state_badge="${_UI_DIM}○ ready${_UI_RST}"
-            btn="${_UI_KEY}Space${_UI_RST} ${_UI_DIM}start ${_FOCUS_PLANNED_MIN}m session${_UI_RST}"
+            btn="${_UI_KEY}Space${_UI_RST} ${_UI_DIM}start ${_FOCUS_PLANNED_MIN}m${_UI_RST}  ${_UI_KEY}n${_UI_RST} ${_UI_DIM}set time${_UI_RST}  ${_UI_KEY}p${_UI_RST} ${_UI_DIM}preset${_UI_RST}"
             ;;
     esac
+    if [[ "$_BREAK_ACTIVE" == "true" ]]; then
+        local bsecs="$_BR_REMAINING" btxt bpct=0 bbar bw=$(( pw - 12 ))
+        (( bw > 30 )) && bw=30
+        (( bw < 4 )) && bw=4
+        printf -v btxt '%02d:%02d' "$(( bsecs / 60 ))" "$(( bsecs % 60 ))"
+        (( _BR_MIN > 0 )) && bpct=$(( 100 - 100 * bsecs / (_BR_MIN * 60) ))
+        _tg_ui_barv bbar "$bpct" "$bw"
+        _UI_PT_FOCUS="Break ${_UI_CYAN}☕ ${_BR_KIND}${_UI_RST}"
+        out_lines+=("${_UI_BOLD}${_UI_CYAN}☕ ${btxt}${_UI_RST}  ${bbar}")
+        out_lines+=("${_UI_DIM}${_BR_MIN}-minute ${_BR_KIND} break · next session ${_FOCUS_PLANNED_MIN}m${_UI_RST}")
+        out_lines+=("${_UI_KEY}Space${_UI_RST} ${_UI_DIM}skip & focus${_UI_RST}  ${_UI_KEY}S${_UI_RST} ${_UI_DIM}end break${_UI_RST}")
+        return 0
+    fi
     _UI_PT_FOCUS="Focus ${state_badge}"
 
     local pct=0 bar=""
@@ -1316,19 +1428,60 @@ _tg_ui_render_subscreen() {
                 "j/k Move|g/G Top/Bottom|x Done/Reopen|i Start|a Add|e Edit|d Delete|v All/Active|/ Search|q Back" out_lines
             ;;
         3)
-            local state_label="${_FOCUS_STATE^^}" state_col="$_UI_DIM"
-            [[ "$_FOCUS_STATE" == "running" ]] && state_col="$_UI_GREEN"
-            [[ "$_FOCUS_STATE" == "paused" ]] && state_col="$_UI_YELLOW"
             _UI_PANEL_TITLE="Focus Mode"
-            out_lines+=("  State           : ${state_col}${state_label}${_UI_RST}")
-            local pct=0
-            (( _FOCUS_SESSION_MIN > 0 )) && pct=$(( 100 * _FOCUS_ELAPSED_SEC / (_FOCUS_SESSION_MIN * 60) ))
-            out_lines+=("  Timer           : ${_UI_BOLD}${_UI_GREEN}$(_tg_ui_focus_format_mmss "$_FOCUS_REMAINING_SEC")${_UI_RST}  $(_tg_ui_bar "$pct" 24)")
-            out_lines+=("  Length          : session ${_FOCUS_SESSION_MIN} min, next ${_FOCUS_PLANNED_MIN} min (break ${TG_BREAK_MINUTES:-10} min)")
-            out_lines+=("  Target Task     : ${_UI_WHITE}$(_tg_ui_truncate "$(_tg_ui_focus_target_title)" "$((mw - 20))")${_UI_RST}")
-            out_lines+=("  ${_UI_DIM}Sessions keep running after you quit; manage them with 'tg focus status|stop'.${_UI_RST}")
+            local fstate="${_FOCUS_STATE}" fcol="$_UI_DIM" fsecs="$_FOCUS_REMAINING_SEC" ftotal=$(( _FOCUS_SESSION_MIN * 60 ))
+            local flabel
+            if [[ "$_BREAK_ACTIVE" == "true" ]]; then
+                fstate="${_BR_KIND} break"; fcol="$_UI_CYAN"; fsecs="$_BR_REMAINING"; ftotal=$(( _BR_MIN * 60 ))
+            else
+                [[ "$_FOCUS_STATE" == "running" ]] && fcol="$_UI_GREEN"
+                [[ "$_FOCUS_STATE" == "paused" ]] && fcol="$_UI_YELLOW"
+                [[ "$_FOCUS_STATE" == "idle" ]] && fstate="ready"
+            fi
+            (( fsecs < 0 )) && fsecs=0
+            printf -v flabel '%02d:%02d' "$(( fsecs / 60 ))" "$(( fsecs % 60 ))"
+            local -a big=()
+            _tg_ui_bigclockv big "$flabel"
+            local fpct=0
+            if (( ftotal > 0 )); then
+                fpct=$(( 100 * (ftotal - fsecs) / ftotal ))
+            fi
+            local fbar bw=$(( mw - 30 ))
+            (( bw > 50 )) && bw=50
+            (( bw < 10 )) && bw=10
+            _tg_ui_barv fbar "$fpct" "$bw"
             out_lines+=("")
-            out_lines+=("${_UI_CYAN}Recent Focus Sessions:${_UI_RST}")
+            out_lines+=("    ${_UI_BOLD}${fcol}${big[0]}${_UI_RST}")
+            out_lines+=("    ${_UI_BOLD}${fcol}${big[1]}${_UI_RST}   ${fcol}● ${fstate^^}${_UI_RST}")
+            out_lines+=("    ${_UI_BOLD}${fcol}${big[2]}${_UI_RST}")
+            out_lines+=("    ${fbar} ${_UI_DIM}${fpct}%${_UI_RST}")
+            out_lines+=("")
+            local ftarget
+            _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 18 ))"
+            out_lines+=("  ${_UI_DIM}Task        ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}  ${_UI_DIM}(t to change)${_UI_RST}")
+            local len_line="  ${_UI_DIM}Next length ${_UI_RST}${_UI_ACCENT}${_FOCUS_PLANNED_MIN} min${_UI_RST}"
+            [[ "$_FOCUS_STATE" != "idle" ]] && len_line+="  ${_UI_DIM}(this session: ${_FOCUS_SESSION_MIN} min)${_UI_RST}"
+            len_line+="   ${_UI_KEY}n${_UI_RST} ${_UI_DIM}type any${_UI_RST}  ${_UI_KEY}+/-${_UI_RST} ${_UI_DIM}5m${_UI_RST}  ${_UI_KEY}</>${_UI_RST} ${_UI_DIM}1m${_UI_RST}"
+            out_lines+=("$len_line")
+            local pline="  ${_UI_DIM}Presets     ${_UI_RST}" pl pname pmin
+            while IFS= read -r pl; do
+                pname="${pl%%:*}"; pmin="${pl#*:}"
+                if (( pmin == _FOCUS_PLANNED_MIN )); then
+                    pline+="${_UI_ACCENT_BG} ${pname} ${pmin}m ${_UI_RST} "
+                else
+                    pline+="${_UI_DIM}[${_UI_RST}${pname} ${pmin}m${_UI_DIM}]${_UI_RST} "
+                fi
+            done < <(tg_focus_presets)
+            pline+="  ${_UI_KEY}p${_UI_RST} ${_UI_DIM}next preset${_UI_RST}"
+            out_lines+=("$pline")
+            local auto_txt="auto after each session"
+            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual (b)"
+            out_lines+=("  ${_UI_DIM}Breaks      ${_UI_RST}short ${TG_BREAK_MINUTES:-10}m · long ${TG_LONG_BREAK_MINUTES:-20}m every ${TG_LONG_BREAK_EVERY:-4} sessions · ${auto_txt}   ${_UI_KEY}b${_UI_RST} ${_UI_DIM}break now${_UI_RST}  ${_UI_KEY}B${_UI_RST} ${_UI_DIM}long break${_UI_RST}")
+            local snd="on"
+            [[ "${TG_SOUND_ENABLED:-true}" != "true" ]] && snd="off"
+            out_lines+=("  ${_UI_DIM}Sound       ${_UI_RST}${snd} when a session or break ends")
+            out_lines+=("")
+            out_lines+=("  ${_UI_BOLD}Recent sessions${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
                 _tg_ui_cached "focus_hist" 5 _tg_ui_q_focus_history
                 if [[ -n "$_UI_CACHE_OUT" ]]; then
@@ -1343,7 +1496,7 @@ _tg_ui_render_subscreen() {
                 out_lines+=("  ${_UI_YELLOW}Database offline.${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "Space Start/Pause|S Stop & save|+/- Length ±5m|t Pick task|q Back" out_lines
+                "Space Start/Pause/Skip break|S Stop|n Set time|+/- 5m|</> 1m|p Preset|b Break|t Task|q Back" out_lines
             ;;
         4)
             _UI_PANEL_TITLE="System Monitor ${_UI_DIM}live"
@@ -1455,8 +1608,12 @@ _tg_ui_render_subscreen() {
             local wd
             _tg_cal_weekday wd "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D"
             local -a wd_names=(Sunday Monday Tuesday Wednesday Thursday Friday Saturday)
-            _UI_PANEL_TITLE="Calendar ${_UI_DIM}${wd_names[wd]}, ${cal_day}"
-
+            _UI_PANEL_TITLE="Calendar ${_TG_CAL_MONTHS[_UI_CAL_M - 1]} ${_UI_CAL_Y} ${_UI_DIM}· ${wd_names[wd]} ${_UI_CAL_D}"
+            if _tg_ui_cal_big "$mw" "$body_rows" out_lines; then
+                _tg_ui_subscreen_footer "$mw" "$body_rows" \
+                    "h/l Day|j/k Week|[/] Month|t Today|a Add task on day|r Refresh|q Back" out_lines
+                return 0
+            fi
             local -a grid=() day_lines=()
             tg_cal_grid_lines "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D" grid
             grid+=("")
@@ -1534,7 +1691,9 @@ _tg_ui_render_subscreen() {
             out_lines+=("  [v] / [/]       All vs active tasks / search (Tasks screen)")
             out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
             out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
-            out_lines+=("  [+] / [-]       Change next session length   [t] Choose task (Focus screen)")
+            out_lines+=("  [n]             Type any length (1-600 min, 1h30) or a preset name")
+            out_lines+=("  [+]/[-] [<]/[>] Length ±5 / ±1 min   [p] Next preset   [t] Choose task (Focus screen)")
+            out_lines+=("  [b] / [B]       Start a short / long break  (Space during a break: skip it and focus)")
             out_lines+=("  ${_UI_BOLD}Calendar [7]${_UI_RST}")
             out_lines+=("  [h]/[l] ←/→     Previous / next day  [j]/[k] ↓/↑  Next / previous week")
             out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day")
@@ -1543,6 +1702,7 @@ _tg_ui_render_subscreen() {
             out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
             out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
             out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
+            out_lines+=("  :focus 37 | :focus pomodoro | :focus break [long] | :focus skip")
             out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :alerts :help :refresh :q")
             out_lines+=("  :theme <default|nord|gruvbox|mono>   :ai load|unload|use <model>")
             out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
@@ -1604,7 +1764,12 @@ _tg_ui_render_screen() {
 
     # --- Tab bar (focus timer on the right while a session is active) ---
     local tab_right="" tab_right_plain=""
-    if [[ "$_FOCUS_STATE" != "idle" ]]; then
+    if [[ "$_BREAK_ACTIVE" == "true" ]]; then
+        local btxt
+        printf -v btxt '☕ %02d:%02d' "$(( _BR_REMAINING / 60 ))" "$(( _BR_REMAINING % 60 ))"
+        tab_right_plain="$btxt"
+        tab_right="${_UI_CYAN}${btxt}${_UI_RST}"
+    elif [[ "$_FOCUS_STATE" != "idle" ]]; then
         local fsecs="$_FOCUS_REMAINING_SEC" ftxt
         (( fsecs < 0 )) && fsecs=0
         printf -v ftxt '⏱ %02d:%02d' "$(( fsecs / 60 ))" "$(( fsecs % 60 ))"
@@ -1999,8 +2164,9 @@ _tg_ui_run_command_mode() {
         focus)
             case "${arg1:-}" in
                 start)
-                    if [[ "$rest" =~ ^[1-9][0-9]*$ ]] && (( rest <= 600 )); then
-                        _FOCUS_PLANNED_MIN="$rest"
+                    local sm
+                    if [[ -n "${rest:-}" ]] && sm="$(tg_focus_resolve_minutes "$rest" 2>/dev/null)"; then
+                        _FOCUS_PLANNED_MIN="$sm"
                     fi
                     _tg_ui_focus_sync
                     [[ "$_FOCUS_STATE" == "idle" ]] && _tg_ui_focus_start_or_toggle
@@ -2017,7 +2183,31 @@ _tg_ui_run_command_mode() {
                 stop)
                     _tg_ui_focus_stop
                     ;;
+                break)
+                    if [[ "${rest:-}" == "long" ]]; then
+                        _tg_ui_focus_break_start long
+                    else
+                        _tg_ui_focus_break_start short
+                    fi
+                    ;;
+                skip)
+                    _tg_ui_focus_sync
+                    if [[ "$_BREAK_ACTIVE" == "true" ]]; then
+                        tg_break_clear; _tg_ui_focus_sync; _UI_STATUS_MSG="Break ended."
+                    else
+                        _UI_STATUS_MSG="No break is running."
+                    fi
+                    ;;
+                "")
+                    view_ref="3"
+                    ;;
                 *)
+                    local fm
+                    if fm="$(tg_focus_resolve_minutes "$arg1" 2>&1)"; then
+                        _tg_ui_focus_set_len "$fm"
+                    else
+                        _UI_STATUS_MSG="$(_tg_ui_clean_err "$fm")"
+                    fi
                     view_ref="3"
                     ;;
             esac
@@ -2247,6 +2437,166 @@ _tg_ui_cal_add_task() {
     fi
     _tg_ui_ensure_task_modules
     _tg_ui_run_action tg_task_add "$title" --priority "$(tg_trim "$priority")" --deadline "$deadline" </dev/null
+}
+
+# Full-screen month grid: every day is a box listing the tasks due that day.
+# Returns 1 (and draws nothing) when the screen is too small for it.
+#   _tg_ui_cal_big <width> <rows> <out_array>
+_tg_ui_cal_big() {
+    local mw="$1" rows="$2"
+    local -n _cb_out=$3
+    (( mw >= 63 )) || return 1
+
+    local y="$_UI_CAL_Y" m="$_UI_CAL_M" sel="$_UI_CAL_D"
+    local ws first_wd days
+    _tg_cal_week_start_index ws
+    _tg_cal_weekday first_wd "$y" "$m" 1
+    _tg_cal_days_in_month days "$y" "$m"
+    local lead=$(( (first_wd - ws + 7) % 7 ))
+    local weeks=$(( (lead + days + 6) / 7 ))
+
+    # header + header rule + week rules + footer (rule + details)
+    local h=$(( (rows - 2 - (weeks - 1) - 2) / weeks ))
+    (( h >= 2 )) || return 1
+
+    local ty tm td
+    printf -v ty '%(%Y)T' -1; printf -v tm '%(%m)T' -1; printf -v td '%(%d)T' -1
+    tm=$((10#$tm)); td=$((10#$td))
+
+    # Column widths: spread the remainder over the first columns.
+    local -a cw=()
+    local base=$(( (mw - 6) / 7 )) extra=$(( (mw - 6) % 7 )) c
+    for (( c = 0; c < 7; c++ )); do
+        cw[c]=$(( base + (c < extra ? 1 : 0) ))
+    done
+
+    # Tasks per day (from _CAL_ROWS, already sorted by time).
+    local -A per_day=() per_n=()
+    local row ds t id title prio st ov d
+    for row in "${_CAL_ROWS[@]}"; do
+        IFS=$'\x1f' read -r ds t id title prio st ov <<< "$row"
+        d=$(( 10#${ds:8:2} ))
+        per_day[$d]+="${row}"$'\n'
+        per_n[$d]=$(( ${per_n[$d]:-0} + 1 ))
+    done
+
+    local line rule cell name wdi
+    local -a wnames=(Sun Mon Tue Wed Thu Fri Sat)
+    # Weekday header
+    line=""
+    for (( c = 0; c < 7; c++ )); do
+        wdi=$(( (ws + c) % 7 ))
+        name="${wnames[wdi]}"
+        local lp=$(( (cw[c] - ${#name}) / 2 ))
+        printf -v cell '%*s%s' "$lp" "" "$name"
+        _tg_ui_padv cell "$cell" "${cw[c]}"
+        if (( wdi == 0 || wdi == 6 )); then
+            cell="${_UI_DIM}${cell}${_UI_RST}"
+        else
+            cell="${_UI_BOLD}${cell}${_UI_RST}"
+        fi
+        (( c > 0 )) && line+="${_UI_BORDER}│${_UI_RST}"
+        line+="$cell"
+    done
+    _cb_out+=("$line")
+
+    local sep=""
+    for (( c = 0; c < 7; c++ )); do
+        _tg_ui_rulev rule "─" "${cw[c]}"
+        (( c > 0 )) && sep+="┼"
+        sep+="$rule"
+    done
+    sep="${_UI_BORDER}${sep}${_UI_RST}"
+    _cb_out+=("$sep")
+
+    local w r k day n txt icon col shown more
+    for (( w = 0; w < weeks; w++ )); do
+        for (( r = 0; r < h; r++ )); do
+            line=""
+            for (( c = 0; c < 7; c++ )); do
+                day=$(( w * 7 + c - lead + 1 ))
+                cell=""
+                if (( day >= 1 && day <= days )); then
+                    n=${per_n[$day]:-0}
+                    if (( r == 0 )); then
+                        printf -v txt '%2d' "$day"
+                        if (( day == sel )); then
+                            txt="▸${txt}"
+                        else
+                            txt=" ${txt}"
+                        fi
+                        if (( y == ty && m == tm && day == td )); then
+                            cell="${_UI_GREEN}${txt} today${_UI_RST}"
+                        else
+                            cell="${_UI_WHITE}${txt}${_UI_RST}"
+                        fi
+                        if (( n > 0 )) && (( cw[c] >= 12 )); then
+                            local cnt="${n} task"
+                            (( n > 1 )) && cnt+="s"
+                            local used=3
+                            (( y == ty && m == tm && day == td )) && used=9
+                            local gap=$(( cw[c] - used - ${#cnt} - 1 ))
+                            (( gap >= 1 )) && cell+="$(printf '%*s' "$gap" "")${_UI_DIM}${cnt}${_UI_RST}"
+                        fi
+                    else
+                        # Task line r (1-based); the last line shows "+N more" if needed.
+                        k=$(( r - 1 ))
+                        shown=$(( h - 1 ))
+                        if (( n > shown && shown >= 2 && r == h - 1 )); then
+                            more=$(( n - shown + 1 ))
+                            cell=" ${_UI_DIM}+${more} more${_UI_RST}"
+                        elif (( k < n )); then
+                            local -a lines_d=()
+                            mapfile -t lines_d <<< "${per_day[$day]}"
+                            IFS=$'\x1f' read -r ds t id title prio st ov <<< "${lines_d[k]}"
+                            if [[ "$st" == "completed" ]]; then
+                                icon="${_UI_GREEN}✓"; col="$_UI_DIM"
+                            elif [[ "$ov" == "1" ]]; then
+                                icon="${_UI_RED}!"; col="$_UI_RED"
+                            else
+                                case "$prio" in
+                                    critical|high) icon="${_UI_RED}•" ;;
+                                    medium)        icon="${_UI_YELLOW}•" ;;
+                                    *)             icon="${_UI_BLUE}•" ;;
+                                esac
+                                col=""
+                            fi
+                            _tg_ui_truncv txt "$title" "$(( cw[c] - 3 ))"
+                            cell=" ${icon}${_UI_RST} ${col}${txt}${_UI_RST}"
+                        fi
+                    fi
+                fi
+                if (( day == sel )); then
+                    _tg_ui_selrowv cell "$cell" "${cw[c]}"
+                else
+                    _tg_ui_padv cell "$cell" "${cw[c]}"
+                fi
+                (( c > 0 )) && line+="${_UI_BORDER}│${_UI_RST}"
+                line+="$cell"
+            done
+            _cb_out+=("$line")
+        done
+        (( w < weeks - 1 )) && _cb_out+=("$sep")
+    done
+
+    # Footer: full details of the selected day.
+    _tg_ui_rulev rule "─" "$mw"
+    _cb_out+=("${_UI_BORDER}${rule}${_UI_RST}")
+    local detail="${_UI_TITLE}$(printf '%04d-%02d-%02d' "$y" "$m" "$sel")${_UI_RST} "
+    if (( ${per_n[$sel]:-0} == 0 )); then
+        detail+="${_UI_DIM}no tasks due — press ${_UI_KEY}a${_UI_DIM} to add one${_UI_RST}"
+    else
+        local -a sel_rows=()
+        mapfile -t sel_rows <<< "${per_day[$sel]}"
+        for row in "${sel_rows[@]}"; do
+            [[ -z "$row" ]] && continue
+            IFS=$'\x1f' read -r ds t id title prio st ov <<< "$row"
+            detail+=" ${_UI_DIM}${t}${_UI_RST} #${id} ${title} ${_UI_DIM}(${prio}, ${st//_/ })${_UI_RST} ·"
+        done
+        detail="${detail% ·}"
+    fi
+    _cb_out+=("$detail")
+    return 0
 }
 
 # Put the terminal in non-canonical, no-echo mode for the dashboard, so
@@ -2493,24 +2843,46 @@ EOF
                 fi
                 ;;
             +|=)
-                if [[ "$active_view" == "3" ]] && (( _FOCUS_PLANNED_MIN < 180 )); then
-                    _FOCUS_PLANNED_MIN=$(( _FOCUS_PLANNED_MIN + 5 ))
-                    _tg_ui_focus_sync
-                    _UI_STATUS_MSG="Next focus session: ${_FOCUS_PLANNED_MIN}m."
+                if [[ "$active_view" == "3" || "$active_view" == "1" ]]; then
+                    _tg_ui_focus_set_len $(( _FOCUS_PLANNED_MIN + 5 ))
                 fi
                 ;;
             -|_)
-                if [[ "$active_view" == "3" ]] && (( _FOCUS_PLANNED_MIN > 5 )); then
-                    _FOCUS_PLANNED_MIN=$(( _FOCUS_PLANNED_MIN - 5 ))
-                    _tg_ui_focus_sync
-                    _UI_STATUS_MSG="Next focus session: ${_FOCUS_PLANNED_MIN}m."
+                if [[ "$active_view" == "3" || "$active_view" == "1" ]]; then
+                    if (( _FOCUS_PLANNED_MIN > 5 )); then
+                        _tg_ui_focus_set_len $(( _FOCUS_PLANNED_MIN - 5 ))
+                    else
+                        _tg_ui_focus_set_len 1
+                    fi
+                fi
+                ;;
+            n)
+                if [[ "$active_view" == "3" || "$active_view" == "1" ]]; then
+                    _tg_ui_focus_prompt_len
+                fi
+                ;;
+            b|B)
+                if [[ "$active_view" == "3" || "$active_view" == "1" ]]; then
+                    if [[ "$key" == "B" ]]; then
+                        _tg_ui_focus_break_start long
+                    else
+                        _tg_ui_focus_break_start short
+                    fi
                 fi
                 ;;
             '['|'<')
-                [[ "$active_view" == "7" ]] && _tg_ui_cal_shift_months -1
+                if [[ "$active_view" == "7" ]]; then
+                    _tg_ui_cal_shift_months -1
+                elif [[ "$key" == "<" && "$active_view" == "3" ]]; then
+                    _tg_ui_focus_set_len $(( _FOCUS_PLANNED_MIN - 1 ))
+                fi
                 ;;
             ']'|'>')
-                [[ "$active_view" == "7" ]] && _tg_ui_cal_shift_months 1
+                if [[ "$active_view" == "7" ]]; then
+                    _tg_ui_cal_shift_months 1
+                elif [[ "$key" == ">" && "$active_view" == "3" ]]; then
+                    _tg_ui_focus_set_len $(( _FOCUS_PLANNED_MIN + 1 ))
+                fi
                 ;;
             t)
                 if [[ "$active_view" == "7" ]]; then
@@ -2543,7 +2915,9 @@ EOF
                 fi
                 ;;
             p|P)
-                if [[ "$active_view" == "5" ]]; then
+                if [[ "$key" == "p" && ( "$active_view" == "3" || "$active_view" == "1" ) ]]; then
+                    _tg_ui_focus_next_preset
+                elif [[ "$active_view" == "5" ]]; then
                     if [[ "$key" == "P" ]]; then
                         _tg_ui_prompt_ai plan
                     else

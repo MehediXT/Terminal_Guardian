@@ -73,3 +73,33 @@ CFG
     run "$TG_BIN" ai ps
     [ "$status" -ne 0 ]
 }
+
+@test "focus screen shows the big clock, presets and break settings" {
+    run env TG_UI_COLS=110 TG_UI_ROWS=26 bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module alerts/notifications.sh; tg_load_module productivity/focus.sh
+        tg_load_module productivity/calendar.sh; tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors; _tg_ui_collect_system_metrics; _tg_ui_collect_db_data 10 false ""
+        _tg_ui_focus_init; _tg_ui_cal_today
+        _tg_ui_render_screen 3 0 "" false ""' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"█"* ]]
+    [[ "$output" == *"pomodoro 25m"* ]]
+    [[ "$output" == *"Breaks"* ]]
+}
+
+@test "calendar screen draws a full month grid with tasks in the day boxes" {
+    run "$TG_BIN" task add "Grid task" --deadline "$(date +%Y-%m)-15T10:00"
+    [ "$status" -eq 0 ]
+    run env TG_UI_COLS=120 TG_UI_ROWS=34 bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module alerts/notifications.sh; tg_load_module productivity/focus.sh
+        tg_load_module productivity/calendar.sh; tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors; _tg_ui_collect_system_metrics; _tg_ui_collect_db_data 10 false ""
+        _tg_ui_focus_init; _tg_ui_cal_today
+        _tg_ui_render_screen 7 0 "" false ""' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Mon"* && "$output" == *"Sat"* ]]
+    [[ "$output" == *"┼"* ]]
+    [[ "$output" == *"Grid task"* ]]
+}

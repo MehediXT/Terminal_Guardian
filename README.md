@@ -29,7 +29,9 @@ Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. 
 
 - **New dashboard design**: rounded frame, tab bar, panel titles in the borders, and a status bar with key hints and the active AI model.
 - **Themes**: `default`, `nord`, `gruvbox` and `mono`. Press `T` or type `:theme nord`; the choice is saved.
-- **Calendar**: `tg calendar` and dashboard screen `7`, a month view of your deadlines.
+- **Big calendar**: dashboard screen `7` is a full-screen month grid where every day box lists the tasks due that day. `tg calendar` prints a compact month in the CLI.
+- **Focus time your way**: any length from 1 to 600 minutes (`n`, `37`, `1h30`), presets (`pomodoro`, `deep`, …), ±5 / ±1 minute keys, and a large clock on the Focus screen.
+- **Real breaks**: a break timer starts after each session, with a long break every 4 sessions, a desktop notification and a sound when it ends.
 - **AI RAM control**: `tg ai ps | load | unload | use | server`, plus `m` / `L` / `U` keys on the AI screen.
 - **Smoother navigation**: holding `j`/`k` moves smoothly and stops the moment you let go. Screens draw 5–10× faster and without flicker.
 - **Config files** may now have comments after a value (`KEY="value"  # note`).
@@ -104,6 +106,7 @@ tg task add "Finish OS lab" -p high -c Study --deadline tomorrow -e 60
 tg task today                                   # what is due today
 tg task start 12                                # mark in progress
 tg focus start --task 12 --minutes 50 --watch   # focus with a live countdown
+tg focus start --preset pomodoro                # 25-minute session, then a break
 tg reminder add --at "today 17:00" --task 12    # desktop reminder
 tg calendar                                     # this month's deadlines
 tg system status                                # CPU, memory, disk overview
@@ -126,11 +129,26 @@ A full-screen, keyboard-driven TUI with nine screens: Dashboard, Tasks, Focus, S
 
 ### Focus sessions (`tg focus`)
 
-`start`, `status`, `watch` (live countdown), `pause`, `resume`, `stop`, `history`. Sessions are saved, so a timer started in the CLI shows up in the dashboard (and the reverse), and it keeps running after you close either one.
+`start`, `status`, `watch` (live countdown), `pause`, `resume`, `stop`, `history`, `break`, `skip`, `presets`. Sessions are saved, so a timer started in the CLI shows up in the dashboard (and the reverse), and it keeps running after you close either one.
+
+**Set the time you want.** A session can be any length from 1 to 600 minutes:
+
+```bash
+tg focus start --minutes 37          # any number of minutes
+tg focus start --minutes 1h30        # hours and minutes
+tg focus start --preset pomodoro     # quick 15, pomodoro 25, deep 50, long 90
+tg focus presets                     # list presets (add your own with TG_FOCUS_PRESETS)
+```
+
+On the Focus screen (`3`): `n` types any length or preset name, `+`/`-` changes it by 5 minutes, `<`/`>` by 1 minute, and `p` cycles through the presets. A large clock shows the time left. You can also type `:focus 45` or `:focus deep` from any screen.
+
+**Breaks.** When a session finishes, a break timer starts automatically: `TG_BREAK_MINUTES` (10) normally, and `TG_LONG_BREAK_MINUTES` (20) after every `TG_LONG_BREAK_EVERY` (4) completed sessions. You get a desktop notification and a sound when the session ends and when the break is over. In the dashboard, `b` / `B` starts a short / long break, `Space` skips the break and starts focusing, and `S` ends it. From the CLI: `tg focus break [--minutes 5] [--long]` and `tg focus skip`. Turn sounds off with `TG_SOUND_ENABLED=false`, or pick your own with `TG_SOUND_FILE`.
 
 ### Calendar (`tg calendar`, screen `7`)
 
-A month view of task deadlines. Days are marked `•` (due), `!` (overdue) or `✓` (all done), and today is underlined.
+In the dashboard the calendar fills the whole screen. Every day is a box that lists the tasks due that day, colored by priority: `!` for overdue, `✓` for done, and `+N more` when a box is full. The bottom line shows the selected day's tasks with their times. On small terminals it switches to a compact grid with a task list beside it.
+
+`tg calendar` prints a compact month in the terminal. Days are marked `•` (due), `!` (overdue) or `✓` (all done), and today is underlined.
 
 ```bash
 tg calendar                     # this month
@@ -214,7 +232,11 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | `a` / `e` / `d` | Add, edit, delete (delete asks for confirmation) |
 | `v` / `/` | All vs. active tasks / search (Tasks screen) |
 | `Space` / `S` | Start-pause-resume / stop the focus timer |
-| `+` / `-`, `t` | Change the next session's length, choose its task (Focus screen) |
+| `n` | Type any focus length (1–600 min, `1h30`) or a preset name (Focus screen and Dashboard) |
+| `+` / `-`, `<` / `>` | Focus length ±5 min / ±1 min |
+| `p` | Next focus preset (Focus screen and Dashboard) |
+| `b` / `B` | Start a short / long break (`Space` skips a break and starts focusing) |
+| `t` | Choose the focus task (Focus screen) |
 | `h`/`l`, `j`/`k`, `[`/`]`, `t`, `a` | Day, week, month, today, add a task on that day (Calendar screen) |
 | `p` / `P` | Ask the local AI / plan my day (AI screen) |
 | `m`, `L` / `U` | Switch default model, load / unload it (AI screen; `U` also on the Dashboard) |
@@ -225,7 +247,7 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | `q` / `Esc` | Back to the Dashboard (quits from the Dashboard) |
 | `Q` / `Ctrl+C` | Quit (a running focus session keeps going in the background) |
 
-**Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:calendar [YYYY-MM|today]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
+**Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:focus 45`, `:focus pomodoro`, `:focus break [long]`, `:focus skip`, `:calendar [YYYY-MM|today]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
 
 ## Configuration
 
@@ -246,7 +268,11 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 | `TG_CPU_THRESHOLD` / `TG_MEMORY_THRESHOLD` / `TG_DISK_THRESHOLD` | `90` / `90` / `85` | Alert thresholds (%) |
 | `TG_ALERT_COOLDOWN_MINUTES` | `30` | Minimum gap between repeated alerts |
 | `TG_DEADLINE_WARN_HOURS` | `2` | Warn this long before a task is due |
-| `TG_FOCUS_MINUTES` / `TG_BREAK_MINUTES` | `50` / `10` | Focus session and break length |
+| `TG_FOCUS_MINUTES` / `TG_BREAK_MINUTES` | `50` / `10` | Default focus length (1–600) and short break |
+| `TG_LONG_BREAK_MINUTES` / `TG_LONG_BREAK_EVERY` | `20` / `4` | Long break length, and after how many completed sessions |
+| `TG_AUTO_BREAK` | `true` | Start the break timer automatically after a session |
+| `TG_FOCUS_PRESETS` | `quick:15 pomodoro:25 deep:50 long:90` | Focus presets; add your own, e.g. `exam:120` |
+| `TG_SOUND_ENABLED` / `TG_SOUND_FILE` | `true` / system sound | Sound when a session or break ends (`pw-play`, `paplay` or the terminal bell) |
 | `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
 | `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
 | `TG_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only unless `TG_OLLAMA_ALLOW_REMOTE=true`) |
