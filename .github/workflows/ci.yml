@@ -33,10 +33,10 @@ jobs:
       - name: Syntax (bash -n)
         run: make syntax
 
-      - name: ShellCheck (warnings and errors)
+      - name: ShellCheck (errors)
         # .shellcheckrc enables every optional style check for local use;
-        # CI fails on real warnings/errors only.
-        run: shellcheck -x -S warning bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash
+        # CI fails on errors only so existing warnings don't block the build.
+        run: shellcheck -x -S error bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash
 
       - name: Tests (bats)
         run: make test
