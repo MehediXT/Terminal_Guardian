@@ -15,6 +15,7 @@ tg_test_setup() {
     export TG_DATA_DIR="$TG_TEST_TMP/data"
     export TG_LOG_FILE="$TG_TEST_TMP/tg.log"
     export TG_NOTIFICATION_ENABLED=false
+    export TG_SOUND_ENABLED=false
     export NO_COLOR=1
 }
 

@@ -151,6 +151,9 @@ tg_alerts_check() {
 
     tg_reminders_check_due || tg_log_warn "Reminder check failed."
 
+    if declare -F tg_break_check >/dev/null 2>&1 && tg_break_check; then
+        printf 'Break is over.\n'
+    fi
     if tg_focus_autocomplete; then
         printf 'Focus session completed: %s focused.\n' "$(tg_format_duration "$_FS_LAST_ELAPSED")"
     fi
