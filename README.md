@@ -10,35 +10,7 @@
 
 Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data lives in **PostgreSQL**, with an automatic offline **SQLite** fallback that syncs back when PostgreSQL is reachable again.
 
-```text
-╭─ ◆ Terminal Guardian ────────────────────────────────────── Sat 05 Dec  22:43:26  ● SQLite ─╮
-│  1 Dash   2 Tasks   3 Focus   4 Sys   5 AI   6 Rep   7 Cal   A Alrt   ? Help                 │
-├─╴Today's Tasks 1/5 done╶─────────────────────┬─╴System╶──────────────────────────────────────┤
-│ ▸ ○ Prepare DB presentation     Crit   12-08 │ CPU  ▕█░░░░░░░░░░░░░░░░░░░░░░▏   5%           │
-│   ○ Finish OS lab report        High    Tmrw │ MEM  ▕█████████████░░░░░░░░░░▏ 8.9G / 15.5G   │
-│   ◐ Read chapter 5: scheduling  Med        - │ DISK ▕███████████████░░░░░░░░▏  67%           │
-│   ○ Gym                         Low    Today │ LOAD 0.91, 0.69, 0.98                         │
-│   ● Submit assignment 2         High       - │ UP   6h 18m                                   │
-│                                              │                                               │
-│                                              │ TOP PROCESSES            CPU    MEM           │
-│                                              │ brave                   32.4%   3.3%          │
-├─╴Focus ○ ready╶──────────────────────────────┼─╴AI Assistant╶────────────────────────────────┤
-│ ⏱ 50:00  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░      │ ◆ qwen2.5-coder:7b  ○ not loaded              │
-│ on Prepare DB presentation                   │ > How can I help you today?                   │
-│ Space start 50m session                      │ open 5: p ask  P plan  U free RAM             │
-├─╴Recent Activity╶────────────────────────────┴───────────────────────────────────────────────┤
-│ 22:43  ● task   Completed: Submit assignment 2                                               │
-│ 22:43  ● task   Created: Finish OS lab report                                                │
-╰──────────────────────────────────────────────────────────────────────────────────────────────╯
- NORMAL  j/k Move  x Done  a Add  e Edit  i Start  d Delete  Space Focus    ◆ qwen2.5-coder:7b
-```
-
-<details>
-<summary>Screenshot</summary>
-
-![Terminal Guardian dashboard](pics/photo1.png)
-
-</details>
+![Terminal Guardian dashboard](pics/newupdate0.1.png)
 
 ## Contents
 
