@@ -50,6 +50,7 @@ Commands:
   ai                    Local Ollama assistant (chat, ask, plan, breakdown, review, explain-system, models)
   report                Reports (daily, weekly)
   calendar              Month calendar of task deadlines (tg calendar [YYYY-MM|next|prev] [--day DATE])
+  diary                 Personal daily diary with a 1-10 mood (write, add, mood, show, list, search, stats, export)
   db                    Database (check, migrate, sync, status)
   help                  Show help for Terminal Guardian or a specific command
 
@@ -62,6 +63,7 @@ Examples:
   tg system status
   tg report weekly
   tg calendar next
+  tg diary write            # write today's page in your editor
 EOF
 }
 
@@ -156,6 +158,7 @@ tg_route_command() {
             tg_load_module "alerts/notifications.sh"
             tg_load_module "productivity/focus.sh"
             tg_load_module "productivity/calendar.sh"
+            tg_load_module "productivity/diary.sh"
             tg_dashboard_cmd "$@"
             ;;
         task)
@@ -205,7 +208,13 @@ tg_route_command() {
             ;;
         calendar|cal)
             tg_load_module "productivity/calendar.sh"
+            tg_load_module "productivity/diary.sh"
             tg_calendar_cmd "$@"
+            ;;
+        diary|journal|notes)
+            tg_load_module "productivity/calendar.sh"
+            tg_load_module "productivity/diary.sh"
+            tg_diary_cmd "$@"
             ;;
         db)
             tg_db_cmd "$@"

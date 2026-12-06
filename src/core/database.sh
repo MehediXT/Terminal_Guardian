@@ -328,6 +328,7 @@ SELECT
     COALESCE((SELECT COUNT(*) FROM focus_sessions WHERE synced_at IS NULL AND status <> 'running'), 0) +
     COALESCE((SELECT COUNT(*) FROM alert_events WHERE synced_at IS NULL), 0) +
     COALESCE((SELECT COUNT(*) FROM reminders WHERE synced_at IS NULL), 0) +
+    COALESCE((SELECT COUNT(*) FROM diary_entries WHERE synced_at IS NULL), 0) +
     COALESCE((SELECT COUNT(*) FROM sync_deletions), 0);
 SQL
     )"
@@ -471,7 +472,7 @@ tg_db_sync() {
     _tg_db_pg_auto_migrate || { _TG_RESOLVED_BACKEND="$saved_backend"; return "$TG_EXIT_DB"; }
     _TG_RESOLVED_BACKEND="$saved_backend"
 
-    local cat_count=0 task_count=0 focus_count=0 alert_count=0 rem_count=0 del_count=0
+    local cat_count=0 task_count=0 focus_count=0 alert_count=0 rem_count=0 diary_count=0 del_count=0
     local sep=$'\x1f'
 
     # 0. Replay deletions of rows that were previously pushed
@@ -480,7 +481,7 @@ tg_db_sync() {
     while IFS="$sep" read -r sq_did sq_dtable sq_dpg; do
         [[ -z "$sq_did" ]] && continue
         case "$sq_dtable" in
-            tasks|categories|reminders) ;;
+            tasks|categories|reminders|diary_entries) ;;
             *) continue ;;
         esac
         tg_db_query "DELETE FROM ${sq_dtable} WHERE id = :'pg_id'::BIGINT;" -v pg_id="$sq_dpg" >/dev/null || return $?
@@ -751,11 +752,57 @@ tg_db_sync() {
         rem_count=$(( rem_count + 1 ))
     done <<< "$rem_rows"
 
+    # 6. Diary entries (one per date: upsert on entry_date)
+    local diary_rows sq_did2 sq_ddate sq_dmood sq_dbody sq_dcre sq_dupd pg_did
+    diary_rows="$(
+        tg_db_sqlite_raw "
+            SELECT
+                id,
+                entry_date,
+                COALESCE(CAST(mood AS TEXT), ''),
+                REPLACE(REPLACE(body, char(10), '__TG_NL__'), char(13), ''),
+                created_at,
+                updated_at
+            FROM diary_entries
+            WHERE synced_at IS NULL
+            ORDER BY id ASC;
+        " -noheader -separator "$sep"
+    )" || return $?
+
+    while IFS="$sep" read -r sq_did2 sq_ddate sq_dmood sq_dbody sq_dcre sq_dupd; do
+        [[ -z "$sq_did2" ]] && continue
+        sq_dbody="${sq_dbody//__TG_NL__/$'\n'}"
+        pg_did="$(
+            tg_db_query "
+                INSERT INTO diary_entries (entry_date, mood, body, created_at, updated_at)
+                VALUES (
+                    :'ddate'::DATE,
+                    NULLIF(:'dmood', '')::SMALLINT,
+                    :'dbody',
+                    :'dcre'::TIMESTAMPTZ,
+                    :'dupd'::TIMESTAMPTZ
+                )
+                ON CONFLICT (entry_date) DO UPDATE SET
+                    mood = EXCLUDED.mood,
+                    body = EXCLUDED.body,
+                    updated_at = EXCLUDED.updated_at
+                RETURNING id;
+            " -t -A \
+              -v ddate="$sq_ddate" \
+              -v dmood="$sq_dmood" \
+              -v dbody="$sq_dbody" \
+              -v dcre="$sq_dcre" \
+              -v dupd="$sq_dupd"
+        )" || return $?
+        _tg_db_sqlite_mark_synced diary_entries "$sq_did2" "$(tg_trim "$pg_did")" || return $?
+        diary_count=$(( diary_count + 1 ))
+    done <<< "$diary_rows"
+
     if [[ "$quiet" != "true" ]]; then
-        printf 'Synced to PostgreSQL: %d categories, %d tasks, %d focus sessions, %d alerts, %d reminders, %d deletions.\n' \
-            "$cat_count" "$task_count" "$focus_count" "$alert_count" "$rem_count" "$del_count"
+        printf 'Synced to PostgreSQL: %d categories, %d tasks, %d focus sessions, %d alerts, %d reminders, %d diary entries, %d deletions.\n' \
+            "$cat_count" "$task_count" "$focus_count" "$alert_count" "$rem_count" "$diary_count" "$del_count"
     else
-        tg_log_info "Auto-synced offline SQLite data to PostgreSQL ($cat_count categories, $task_count tasks, $focus_count focus sessions, $alert_count alerts, $rem_count reminders, $del_count deletions)."
+        tg_log_info "Auto-synced offline SQLite data to PostgreSQL ($cat_count categories, $task_count tasks, $focus_count focus sessions, $alert_count alerts, $rem_count reminders, $diary_count diary entries, $del_count deletions)."
     fi
 }
 
@@ -857,6 +904,7 @@ tg_db_status() {
             UNION ALL SELECT 'focus_sessions', COUNT(*) FROM focus_sessions
             UNION ALL SELECT 'reminders', COUNT(*) FROM reminders
             UNION ALL SELECT 'alert_events', COUNT(*) FROM alert_events
+            UNION ALL SELECT 'diary_entries', COUNT(*) FROM diary_entries
             UNION ALL SELECT 'system_samples', COUNT(*) FROM system_samples;
         " -header -column
         return 0
@@ -868,6 +916,7 @@ tg_db_status() {
         UNION ALL SELECT 'focus_sessions', COUNT(*) FROM focus_sessions
         UNION ALL SELECT 'reminders', COUNT(*) FROM reminders
         UNION ALL SELECT 'alert_events', COUNT(*) FROM alert_events
+        UNION ALL SELECT 'diary_entries', COUNT(*) FROM diary_entries
         UNION ALL SELECT 'system_samples', COUNT(*) FROM system_samples;
     " || return $?
     tg_db_psql -c "SELECT version, applied_at FROM schema_migrations ORDER BY version ASC;"

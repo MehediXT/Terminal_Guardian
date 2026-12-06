@@ -29,6 +29,7 @@ Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. 
 
 - **New dashboard design**: rounded frame, tab bar, panel titles in the borders, and a status bar with key hints and the active AI model.
 - **Themes**: `default`, `nord`, `gruvbox` and `mono`. Press `T` or type `:theme nord`; the choice is saved.
+- **Daily diary**: write a page about your day in your own editor (`w` from any screen, or `tg diary write`) and rate it 1–10. Read old days on screen `8`, search them, see your mood trend and writing streak, and export everything to Markdown.
 - **Big calendar**: dashboard screen `7` is a full-screen month grid where every day box lists the tasks due that day. `tg calendar` prints a compact month in the CLI.
 - **Focus time your way**: any length from 1 to 600 minutes (`n`, `37`, `1h30`), presets (`pomodoro`, `deep`, …), ±5 / ±1 minute keys, and a large clock on the Focus screen.
 - **Real breaks**: a break timer starts after each session, with a long break every 4 sessions, a desktop notification and a sound when it ends.
@@ -109,6 +110,7 @@ tg focus start --task 12 --minutes 50 --watch   # focus with a live countdown
 tg focus start --preset pomodoro                # 25-minute session, then a break
 tg reminder add --at "today 17:00" --task 12    # desktop reminder
 tg calendar                                     # this month's deadlines
+tg diary write                                  # write today's diary page, then rate the day 1-10
 tg system status                                # CPU, memory, disk overview
 tg report weekly                                # 7-day productivity summary
 tg ai plan                                      # local AI plans the rest of your day
@@ -121,7 +123,7 @@ Run `tg --help` or `tg <command> --help` for every option.
 
 ### Dashboard (`tg`)
 
-A full-screen, keyboard-driven TUI with nine screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
+A full-screen, keyboard-driven TUI with ten screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
 
 ### Tasks and categories (`tg task`, `tg category`)
 
@@ -158,7 +160,28 @@ tg calendar --day 2026-12-24    # tasks due on one day
 tg calendar --week-start mon    # sun (default), mon or sat
 ```
 
-In the dashboard, `h`/`l` moves by day, `j`/`k` by week, `[`/`]` by month, `t` jumps to today and `a` adds a task due on the selected day.
+In the dashboard, `h`/`l` moves by day, `j`/`k` by week, `[`/`]` by month, `t` jumps to today and `a` adds a task due on the selected day. Days with a diary entry show their mood (`●8`, colored from red to green) or `✎` when there is text but no mood, and `w` opens the diary for the selected day.
+
+### Diary (`tg diary`, screen `8`)
+
+A private daily diary. At the end of the day, write what you did and how it felt ("today was a great day, I finished the OS lab and I'm improving daily"), and rate the day from 1 to 10: 1–2 awful, 3–4 bad, 5–6 okay, 7–8 good, 9–10 great. Each date has one page, saved in your database (SQLite or PostgreSQL, synced like everything else). Writing again on the same day opens that page so you can add to it.
+
+Pages are written in your own text editor: `$VISUAL`, then `$EDITOR`, then `nano`, `vim` or `vi`. Use `export EDITOR=nano` in `~/.zshrc` to pick one. The temporary file is private (mode 600) and deleted after saving. An emptied page never deletes an entry.
+
+```bash
+tg diary write                       # today's page in your editor, then asks for the mood
+tg diary write yesterday             # or any date: 2026-12-01, "last friday"
+tg diary add "quick note" --mood 8   # add a line without opening the editor
+tg diary mood 7 --date yesterday     # rate a day
+tg diary show 2026-12-01             # read one day
+tg diary list --month 2026-12        # entries with their moods, newest first
+tg diary search exam                 # find days that mention "exam"
+tg diary stats --days 30             # average mood, good/bad days, streak, 14-day trend
+tg diary export -o ~/diary.md        # everything in one Markdown file (default: ~/Documents)
+tg diary delete 2026-12-01           # asks first (--yes to skip)
+```
+
+On the Diary screen (`8`), the left side lists your days with their mood dots and the right side shows the selected page. The top shows the last 30 days: average mood, how many great/good/okay/bad/awful days, a 14-day mood trend and your writing streak. Today appears at the top as "not written yet" until you write it.
 
 ### Reminders (`tg reminder`)
 
@@ -224,20 +247,23 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 
 | Key | Action |
 | --- | --- |
-| `1`–`7`, `A`, `?` | Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts, Help |
+| `1`–`8`, `A`, `?` | Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts, Help |
 | `Tab` / `Shift+Tab` | Next / previous screen |
-| `j`/`k` or arrows, `g`/`G` | Move selection, first / last |
+| `j`/`k` or arrows, `g`/`G` | Move selection, first / last. The selected task becomes the focus task (completed tasks are skipped) |
 | `x` / `Enter` | Complete or reopen the selected task |
 | `i` | Mark the selected task in progress |
 | `a` / `e` / `d` | Add, edit, delete (delete asks for confirmation) |
 | `v` / `/` | All vs. active tasks / search (Tasks screen) |
-| `Space` / `S` | Start-pause-resume / stop the focus timer |
+| `Space` / `S` | Start-pause-resume / stop the focus timer on the selected task (Dashboard, Tasks and Focus screens). A running session keeps its task; the panel shows `now … · next …` |
 | `n` | Type any focus length (1–600 min, `1h30`) or a preset name (Focus screen and Dashboard) |
 | `+` / `-`, `<` / `>` | Focus length ±5 min / ±1 min |
 | `p` | Next focus preset (Focus screen and Dashboard) |
 | `b` / `B` | Start a short / long break (`Space` skips a break and starts focusing) |
 | `t` | Choose the focus task (Focus screen) |
 | `h`/`l`, `j`/`k`, `[`/`]`, `t`, `a` | Day, week, month, today, add a task on that day (Calendar screen) |
+| `w` | Write today's diary page in your editor, from any screen (on the Calendar: the selected day) |
+| `j`/`k`, `e`/`Enter`, `m`, `d` | Diary screen: pick a day, edit it, set its mood (1–10), delete it |
+| `/`, `J`/`K`, `E` | Diary screen: search, scroll a long page, export to Markdown |
 | `p` / `P` | Ask the local AI / plan my day (AI screen) |
 | `m`, `L` / `U` | Switch default model, load / unload it (AI screen; `U` also on the Dashboard) |
 | `c`, `k` | Run an alert check, acknowledge all alerts (Alerts screen) |
@@ -247,7 +273,7 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | `q` / `Esc` | Back to the Dashboard (quits from the Dashboard) |
 | `Q` / `Ctrl+C` | Quit (a running focus session keeps going in the background) |
 
-**Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:focus 45`, `:focus pomodoro`, `:focus break [long]`, `:focus skip`, `:calendar [YYYY-MM|today]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
+**Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:focus 45`, `:focus pomodoro`, `:focus break [long]`, `:focus skip`, `:calendar [YYYY-MM|today]`, `:diary [DATE|write [DATE]|search TEXT|export]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
 
 ## Configuration
 
@@ -284,6 +310,20 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 Environment-only display options: `TG_UI_COLOR=always|never` (or `NO_COLOR=1`), and `TG_UI_MUTED_COLOR` / `TG_UI_BORDER_COLOR` (256-color index) to tune secondary text and borders.
 
 ## Troubleshooting
+
+<details>
+<summary><code>tg diary write</code> opens vim and I don't know how to use it</summary>
+
+Without `$EDITOR` set, Terminal Guardian uses `nano` if it is installed, then `vim`. To use nano:
+
+```bash
+sudo pacman -S nano                          # Arch (apt install nano on Ubuntu)
+echo 'export EDITOR=nano' >> ~/.zshrc && exec $SHELL
+```
+
+In vim: press `i` to type, then `Esc` and `:wq` Enter to save and go back.
+
+</details>
 
 <details>
 <summary><code>tg: command not found</code></summary>
@@ -339,7 +379,7 @@ Terminal_Guardian/
 ├── bin/tg                      # CLI entry point and command router
 ├── src/
 │   ├── core/                   # Config, logging, utils, validation, database (PostgreSQL + SQLite)
-│   ├── productivity/           # Tasks, categories, focus sessions, reminders, calendar
+│   ├── productivity/           # Tasks, categories, focus sessions, reminders, calendar, diary
 │   ├── monitor/                # CPU, memory, disk, network, processes
 │   ├── alerts/                 # Rules, checker, desktop notifications
 │   ├── ai/                     # Ollama client, prompts, context, assistant
