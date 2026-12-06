@@ -92,6 +92,18 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
 CREATE INDEX IF NOT EXISTS idx_focus_sessions_task_id ON focus_sessions(task_id);
 CREATE INDEX IF NOT EXISTS idx_focus_sessions_started_at ON focus_sessions(started_at);
 
+-- Personal daily diary: one entry per local date, optional 1-10 mood score.
+CREATE TABLE IF NOT EXISTS diary_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_date TEXT NOT NULL UNIQUE,
+    mood INTEGER CHECK (mood IS NULL OR mood BETWEEN 1 AND 10),
+    body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    synced_at TEXT,
+    pg_id INTEGER
+);
+
 -- ---------------------------------------------------------------------------
 -- Offline -> PostgreSQL sync bookkeeping
 -- ---------------------------------------------------------------------------
@@ -123,4 +135,11 @@ AFTER DELETE ON categories
 WHEN OLD.pg_id IS NOT NULL
 BEGIN
     INSERT INTO sync_deletions (table_name, pg_id) VALUES ('categories', OLD.pg_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_diary_tombstone
+AFTER DELETE ON diary_entries
+WHEN OLD.pg_id IS NOT NULL
+BEGIN
+    INSERT INTO sync_deletions (table_name, pg_id) VALUES ('diary_entries', OLD.pg_id);
 END;

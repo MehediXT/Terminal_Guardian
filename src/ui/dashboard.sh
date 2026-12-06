@@ -727,18 +727,42 @@ _tg_ui_focus_sync() {
         _FOCUS_ELAPSED_SEC="$_FS_ELAPSED"
         _FOCUS_SESSION_MIN="$_FS_PLANNED_MIN"
         _FOCUS_SESSION_TITLE="${_FS_TASK_TITLE:-(no task)}"
+        _FOCUS_SESSION_TASK_ID="${_FS_TASK_ID:-}"
     else
         _FOCUS_STATE="idle"
         _FOCUS_REMAINING_SEC=$(( _FOCUS_PLANNED_MIN * 60 ))
         _FOCUS_ELAPSED_SEC=0
         _FOCUS_SESSION_MIN="$_FOCUS_PLANNED_MIN"
         _FOCUS_SESSION_TITLE=""
+        _FOCUS_SESSION_TASK_ID=""
     fi
     # Break timer (only when no session is active).
     _BREAK_ACTIVE="false"
     if [[ "$_FOCUS_STATE" == "idle" ]] && declare -F tg_break_load >/dev/null 2>&1 && tg_break_load 2>/dev/null; then
         _BREAK_ACTIVE="true"
     fi
+}
+
+# Make the task under the cursor (Dashboard / Tasks screen) the focus target.
+# Runs only when the selected row changes, so a task picked with [t] on the
+# Focus screen stays until you move again. Completed/cancelled tasks are
+# skipped. A running session keeps its own task; this sets the next one.
+_UI_FOLLOW_LAST=""
+_tg_ui_focus_follow_selection() {
+    local idx="$1" row id title _p status _d _c
+    row="${_UI_TASK_ROWS[idx]:-}"
+    [[ -z "$row" ]] && return 0
+    IFS=$'\x1f' read -r id title _p status _d _c <<< "$row"
+    [[ "$id" == "$_UI_FOLLOW_LAST" ]] && return 0
+    _UI_FOLLOW_LAST="$id"
+    if [[ "$status" == "completed" || "$status" == "cancelled" ]]; then
+        if [[ -n "$_FOCUS_TASK_ID" ]]; then
+            _UI_STATUS_MSG="#${id} is ${status}; focus stays on #${_FOCUS_TASK_ID} ${_FOCUS_TASK_TITLE}."
+        fi
+        return 0
+    fi
+    _FOCUS_TASK_ID="$id"
+    _FOCUS_TASK_TITLE="$title"
 }
 
 # Set the next session length (1-600 min): _tg_ui_focus_set_len <minutes>
@@ -977,7 +1001,7 @@ _tg_ui_selrowv() {
 }
 
 # Tab bar listing every screen; the active one is highlighted.
-_UI_TABS=("1:Dashboard:Dash" "2:Tasks:Tasks" "3:Focus:Focus" "4:System:Sys" "5:AI:AI" "6:Reports:Rep" "7:Calendar:Cal" "A:Alerts:Alrt" "?:Help:Help")
+_UI_TABS=("1:Dashboard:Dash" "2:Tasks:Tasks" "3:Focus:Focus" "4:System:Sys" "5:AI:AI" "6:Reports:Rep" "7:Calendar:Cal" "8:Diary:Diary" "A:Alerts:Alrt" "?:Help:Help")
 _tg_ui_build_tabbar() {
     local -n _tb_out=$1
     local width="$2" active="$3" right="${4:-}" right_plain="${5:-}"
@@ -1129,8 +1153,12 @@ _tg_ui_build_focus_panel() {
     local secs="$_FOCUS_REMAINING_SEC" timer_text target_name t btn state_badge
     (( secs < 0 )) && secs=0
     printf -v timer_text '%02d:%02d' "$(( secs / 60 ))" "$(( secs % 60 ))"
+    local next_name=""
     if [[ "$_FOCUS_STATE" != "idle" ]]; then
         target_name="$_FOCUS_SESSION_TITLE"
+        if [[ -n "$_FOCUS_TASK_ID" && "$_FOCUS_TASK_ID" != "${_FOCUS_SESSION_TASK_ID:-}" ]]; then
+            next_name="$_FOCUS_TASK_TITLE"
+        fi
     else
         target_name="${_FOCUS_TASK_TITLE:-$_UI_TOP_TASK_TITLE}"
     fi
@@ -1171,8 +1199,15 @@ _tg_ui_build_focus_panel() {
     (( bar_w < 4 )) && bar_w=4
     _tg_ui_barv bar "$pct" "$bar_w"
     out_lines+=("${_UI_BOLD}${_UI_WHITE}⏱ ${timer_text}${_UI_RST}  ${bar}")
-    _tg_ui_truncv t "${target_name}" "$(( pw - 4 ))"
-    out_lines+=("${_UI_DIM}on${_UI_RST} ${_UI_GREEN_SOFT}${t}${_UI_RST}")
+    if [[ -n "$next_name" ]]; then
+        local half=$(( (pw - 12) / 2 )) tn
+        _tg_ui_truncv t "$target_name" "$half"
+        _tg_ui_truncv tn "$next_name" "$half"
+        out_lines+=("${_UI_DIM}now${_UI_RST} ${_UI_GREEN_SOFT}${t}${_UI_RST} ${_UI_DIM}· next${_UI_RST} ${tn}")
+    else
+        _tg_ui_truncv t "${target_name}" "$(( pw - 4 ))"
+        out_lines+=("${_UI_DIM}on${_UI_RST} ${_UI_GREEN_SOFT}${t}${_UI_RST}")
+    fi
     out_lines+=("$btn")
     return 0
 }
@@ -1425,7 +1460,7 @@ _tg_ui_render_subscreen() {
                 done
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "j/k Move|g/G Top/Bottom|x Done/Reopen|i Start|a Add|e Edit|d Delete|v All/Active|/ Search|q Back" out_lines
+                "j/k Move|Space Focus|S Stop|g/G Top/Bottom|x Done/Reopen|i Start|a Add|e Edit|d Delete|v All/Active|/ Search|q Back" out_lines
             ;;
         3)
             _UI_PANEL_TITLE="Focus Mode"
@@ -1458,7 +1493,12 @@ _tg_ui_render_subscreen() {
             out_lines+=("")
             local ftarget
             _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 18 ))"
-            out_lines+=("  ${_UI_DIM}Task        ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}  ${_UI_DIM}(t to change)${_UI_RST}")
+            out_lines+=("  ${_UI_DIM}Task        ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}  ${_UI_DIM}(t to pick by ID, or select it with j/k on Dashboard/Tasks)${_UI_RST}")
+            if [[ "$_FOCUS_STATE" != "idle" && -n "$_FOCUS_TASK_ID" && "$_FOCUS_TASK_ID" != "${_FOCUS_SESSION_TASK_ID:-}" ]]; then
+                local fnext
+                _tg_ui_truncv fnext "$_FOCUS_TASK_TITLE" "$(( mw - 18 ))"
+                out_lines+=("  ${_UI_DIM}Next task   ${_UI_RST}${fnext}  ${_UI_DIM}(used when this session ends)${_UI_RST}")
+            fi
             local len_line="  ${_UI_DIM}Next length ${_UI_RST}${_UI_ACCENT}${_FOCUS_PLANNED_MIN} min${_UI_RST}"
             [[ "$_FOCUS_STATE" != "idle" ]] && len_line+="  ${_UI_DIM}(this session: ${_FOCUS_SESSION_MIN} min)${_UI_RST}"
             len_line+="   ${_UI_KEY}n${_UI_RST} ${_UI_DIM}type any${_UI_RST}  ${_UI_KEY}+/-${_UI_RST} ${_UI_DIM}5m${_UI_RST}  ${_UI_KEY}</>${_UI_RST} ${_UI_DIM}1m${_UI_RST}"
@@ -1604,6 +1644,19 @@ _tg_ui_render_subscreen() {
             else
                 _tg_cal_load_rows ""
             fi
+            declare -gA _UI_CAL_MOOD=() _UI_CAL_NOTE=()
+            if [[ "$_DB_ONLINE" == "true" ]] && declare -F tg_diary_month_moods >/dev/null 2>&1; then
+                _tg_ui_cached "diarym_${cal_ym}" 30 tg_diary_month_moods "$cal_ym"
+                local dm_line dm_ds dm_mood dm_has dm_first dm_d
+                while IFS= read -r dm_line; do
+                    [[ -z "$dm_line" ]] && continue
+                    IFS=$'\x1f' read -r dm_ds dm_mood dm_has dm_first <<< "$dm_line"
+                    [[ "$dm_ds" =~ ^[0-9]{4}-[0-9]{2}-([0-9]{2})$ ]] || continue
+                    dm_d=$(( 10#${BASH_REMATCH[1]} ))
+                    [[ -n "$dm_mood" ]] && _UI_CAL_MOOD[$dm_d]="$dm_mood"
+                    [[ "$dm_has" == "1" ]] && _UI_CAL_NOTE[$dm_d]="${dm_first:- }"
+                done <<< "$_UI_CACHE_OUT"
+            fi
 
             local wd
             _tg_cal_weekday wd "$_UI_CAL_Y" "$_UI_CAL_M" "$_UI_CAL_D"
@@ -1611,7 +1664,7 @@ _tg_ui_render_subscreen() {
             _UI_PANEL_TITLE="Calendar ${_TG_CAL_MONTHS[_UI_CAL_M - 1]} ${_UI_CAL_Y} ${_UI_DIM}· ${wd_names[wd]} ${_UI_CAL_D}"
             if _tg_ui_cal_big "$mw" "$body_rows" out_lines; then
                 _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                    "h/l Day|j/k Week|[/] Month|t Today|a Add task on day|r Refresh|q Back" out_lines
+                    "h/l Day|j/k Week|[/] Month|t Today|a Add task|w Diary|r Refresh|q Back" out_lines
                 return 0
             fi
             local -a grid=() day_lines=()
@@ -1650,7 +1703,10 @@ _tg_ui_render_subscreen() {
                 done
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "h/l Day|j/k Week|[/] Month|t Today|a Add task on day|r Refresh|q Back" out_lines
+                "h/l Day|j/k Week|[/] Month|t Today|a Add task|w Diary|r Refresh|q Back" out_lines
+            ;;
+        8)
+            _tg_ui_render_diary "$mw" "$body_rows" out_lines
             ;;
         A)
             _UI_PANEL_TITLE="Alerts"
@@ -1682,7 +1738,7 @@ _tg_ui_render_subscreen() {
         *)
             _UI_PANEL_TITLE="Keyboard Shortcuts"
             out_lines+=("  ${_UI_BOLD}Navigation${_UI_RST}")
-            out_lines+=("  [1]..[7], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Alerts)")
+            out_lines+=("  [1]..[8], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts)")
             out_lines+=("  [Tab]           Cycle screens        [q] / [Esc]  Back to Dashboard (quit from Dashboard)")
             out_lines+=("  [j]/[k], ↓/↑    Move selection       [g] / [G]    First / last task")
             out_lines+=("  ${_UI_BOLD}Tasks${_UI_RST}")
@@ -1691,19 +1747,24 @@ _tg_ui_render_subscreen() {
             out_lines+=("  [v] / [/]       All vs active tasks / search (Tasks screen)")
             out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
             out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
+            out_lines+=("  The task under ▸ (Dashboard / Tasks) is the focus task; a running session keeps its own.")
             out_lines+=("  [n]             Type any length (1-600 min, 1h30) or a preset name")
             out_lines+=("  [+]/[-] [<]/[>] Length ±5 / ±1 min   [p] Next preset   [t] Choose task (Focus screen)")
             out_lines+=("  [b] / [B]       Start a short / long break  (Space during a break: skip it and focus)")
             out_lines+=("  ${_UI_BOLD}Calendar [7]${_UI_RST}")
             out_lines+=("  [h]/[l] ←/→     Previous / next day  [j]/[k] ↓/↑  Next / previous week")
-            out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day")
+            out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day   [w] Diary for that day")
+            out_lines+=("  ${_UI_BOLD}Diary [8]${_UI_RST}")
+            out_lines+=("  [w]             Write today's page in your editor (from any screen), then rate the day 1-10")
+            out_lines+=("  [e] / [Enter]   Edit the selected day   [m] Set its mood   [d] Delete it   [/] Search")
+            out_lines+=("  [J] / [K]       Scroll a long page      [E] Export everything to Markdown")
             out_lines+=("  ${_UI_BOLD}AI [5]${_UI_RST}")
             out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model")
             out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
             out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
             out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
             out_lines+=("  :focus 37 | :focus pomodoro | :focus break [long] | :focus skip")
-            out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :alerts :help :refresh :q")
+            out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :diary [DATE|search TEXT|export] :alerts :help :q")
             out_lines+=("  :theme <default|nord|gruvbox|mono>   :ai load|unload|use <model>")
             out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
             out_lines+=("  [r] Refresh   [T] Next theme (${TG_UI_THEME:-default})   [Q] / [Ctrl+C] Quit (focus sessions keep running)")
@@ -2250,6 +2311,36 @@ _tg_ui_run_command_mode() {
                 _UI_STATUS_MSG="Usage: :calendar [YYYY-MM|today]"
             fi
             ;;
+        diary|journal|notes)
+            view_ref="8"
+            case "${arg1:-}" in
+                "") ;;
+                export) _tg_ui_diary_export ;;
+                write|edit)
+                    local cday
+                    if [[ -z "${rest:-}" ]]; then
+                        printf -v cday '%(%Y-%m-%d)T' -1
+                        _tg_ui_diary_write "$cday"
+                    elif tg_diary_resolve_date cday "$rest" 2>/dev/null; then
+                        _tg_ui_diary_write "$cday"
+                    else
+                        _UI_STATUS_MSG="Invalid date: ${rest}"
+                    fi
+                    ;;
+                search)
+                    _UI_DIARY_Q="$(tg_trim "${rest:-}")"
+                    _UI_DIARY_IDX=0; _UI_DIARY_SCROLL=0
+                    ;;
+                *)
+                    local cday
+                    if tg_diary_resolve_date cday "$(tg_trim "${arg1} ${rest:-}")" 2>/dev/null; then
+                        _tg_ui_diary_write "$cday"
+                    else
+                        _UI_STATUS_MSG="Usage: :diary [write [DATE]|DATE|search TEXT|export]"
+                    fi
+                    ;;
+            esac
+            ;;
         help)           view_ref="?" ;;
         refresh)        _tg_ui_cache_clear; _UI_STATUS_MSG="Refreshed." ;;
         task)
@@ -2363,12 +2454,381 @@ _tg_ui_handle_move() {
         _tg_ui_cal_shift_days $(( dy * 7 + dx ))
         return 0
     fi
+    if [[ "$active_view" == "8" ]]; then
+        (( dy == 0 )) && return 0
+        local dn=${#_UI_DIARY_ROWS[@]}
+        _UI_DIARY_IDX=$(( _UI_DIARY_IDX + dy ))
+        (( _UI_DIARY_IDX > dn - 1 )) && _UI_DIARY_IDX=$(( dn - 1 ))
+        (( _UI_DIARY_IDX < 0 )) && _UI_DIARY_IDX=0
+        _UI_DIARY_SCROLL=0
+        return 0
+    fi
     (( dy == 0 )) && return 0
     local n=${#_UI_TASK_ROWS[@]}
     (( n == 0 )) && return 0
     selected_idx=$(( selected_idx + dy ))
     (( selected_idx < 0 )) && selected_idx=0
     (( selected_idx > n - 1 )) && selected_idx=$(( n - 1 ))
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Diary view [8]
+# ---------------------------------------------------------------------------
+
+_UI_DIARY_IDX=0
+_UI_DIARY_SCROLL=0
+_UI_DIARY_Q=""
+_UI_DIARY_STATS_SRC="__none__"
+_UI_DIARY_ROWS=()
+
+# Color for a 1-10 mood: _tg_ui_mood_colv <var> <mood>
+_tg_ui_mood_colv() {
+    local -n _mc_out=$1
+    case "${2:-}" in
+        9|10) _mc_out="${_UI_BOLD}${_UI_GREEN}" ;;
+        7|8)  _mc_out="$_UI_GREEN" ;;
+        5|6)  _mc_out="$_UI_YELLOW" ;;
+        3|4)  _mc_out="$_UI_RED" ;;
+        1|2)  _mc_out="${_UI_BOLD}${_UI_RED}" ;;
+        *)    _mc_out="$_UI_DIM" ;;
+    esac
+}
+
+# Word-wrap diary text (paragraphs separated by TG_DIARY_NL) into an array.
+#   _tg_ui_wrapv <array_var> <text> <width>
+_tg_ui_wrapv() {
+    local -n _wr_out=$1
+    local _wr_text="$2" _wr_w="$3" _wr_para _wr_line _wr_word
+    local -a _wr_paras=() _wr_words=()
+    _wr_out=()
+    (( _wr_w < 8 )) && _wr_w=8
+    while [[ "$_wr_text" == *"$TG_DIARY_NL"* ]]; do
+        _wr_paras+=("${_wr_text%%"$TG_DIARY_NL"*}")
+        _wr_text="${_wr_text#*"$TG_DIARY_NL"}"
+    done
+    _wr_paras+=("$_wr_text")
+    for _wr_para in "${_wr_paras[@]}"; do
+        read -r -a _wr_words <<< "$_wr_para"
+        if (( ${#_wr_words[@]} == 0 )); then
+            _wr_out+=("")
+            continue
+        fi
+        _wr_line=""
+        for _wr_word in "${_wr_words[@]}"; do
+            while (( ${#_wr_word} > _wr_w )); do
+                [[ -n "$_wr_line" ]] && { _wr_out+=("$_wr_line"); _wr_line=""; }
+                _wr_out+=("${_wr_word:0:_wr_w}")
+                _wr_word="${_wr_word:_wr_w}"
+            done
+            if [[ -z "$_wr_line" ]]; then
+                _wr_line="$_wr_word"
+            elif (( ${#_wr_line} + 1 + ${#_wr_word} <= _wr_w )); then
+                _wr_line+=" $_wr_word"
+            else
+                _wr_out+=("$_wr_line")
+                _wr_line="$_wr_word"
+            fi
+        done
+        [[ -n "$_wr_line" ]] && _wr_out+=("$_wr_line")
+    done
+    return 0
+}
+
+# Load entries (newest first) into _UI_DIARY_ROWS and refresh the stats.
+# Rows: date \x1f mood \x1f body \x1f updated \x1f flag ("new" = today, unwritten)
+_tg_ui_diary_load() {
+    _UI_DIARY_ROWS=()
+    if [[ "$_DB_ONLINE" != "true" ]] || ! declare -F tg_diary_rows >/dev/null 2>&1; then
+        return 0
+    fi
+    _tg_ui_cached "diary_all" 30 tg_diary_rows 100000 "" "" asc
+    local all="$_UI_CACHE_OUT"
+    if [[ "$all" != "$_UI_DIARY_STATS_SRC" ]]; then
+        _UI_DIARY_STATS_SRC="$all"
+        tg_diary_compute_stats 30 "$all"
+    fi
+    local today i line
+    printf -v today '%(%Y-%m-%d)T' -1
+    local -a lines=()
+    if [[ -n "$_UI_DIARY_Q" ]]; then
+        _tg_ui_cached "diary_q:${_UI_DIARY_Q}" 30 tg_diary_rows 1000 "$_UI_DIARY_Q"
+        mapfile -t lines <<< "$_UI_CACHE_OUT"
+        for line in "${lines[@]}"; do
+            [[ -n "$line" ]] && _UI_DIARY_ROWS+=("$line")
+        done
+    else
+        mapfile -t lines <<< "$all"
+        local has_today="false"
+        for (( i = ${#lines[@]} - 1; i >= 0; i-- )); do
+            line="${lines[i]}"
+            [[ -z "$line" ]] && continue
+            [[ "${line%%$'\x1f'*}" == "$today" ]] && has_today="true"
+            _UI_DIARY_ROWS+=("$line")
+        done
+        if [[ "$has_today" != "true" ]]; then
+            _UI_DIARY_ROWS=("${today}"$'\x1f\x1f\x1f\x1f'"new" "${_UI_DIARY_ROWS[@]}")
+        fi
+    fi
+    local n=${#_UI_DIARY_ROWS[@]}
+    (( _UI_DIARY_IDX >= n )) && _UI_DIARY_IDX=$(( n - 1 ))
+    (( _UI_DIARY_IDX < 0 )) && _UI_DIARY_IDX=0
+    return 0
+}
+
+# Date of the selected diary row (today when the list is empty).
+_tg_ui_diary_selected_date() {
+    local -n _ds_out=$1
+    local row="${_UI_DIARY_ROWS[_UI_DIARY_IDX]:-}"
+    if [[ -n "$row" ]]; then
+        _ds_out="${row%%$'\x1f'*}"
+    else
+        printf -v _ds_out '%(%Y-%m-%d)T' -1
+    fi
+}
+
+_tg_ui_diary_ready() {
+    if [[ "$_DB_ONLINE" != "true" ]] || ! declare -F tg_diary_edit >/dev/null 2>&1; then
+        _UI_STATUS_MSG="Database offline; the diary is not available."
+        return 1
+    fi
+}
+
+# Ask for a day's mood in the status line.
+_tg_ui_diary_ask_mood() {
+    local day="$1" current="${2:-}" ans hint="" label
+    [[ -n "$current" ]] && hint=" [now ${current}]"
+    _tg_ui_prompt ans "How was ${day}? Mood 1 (awful) .. 10 (great)${hint}, Enter skips: "
+    ans="$(tg_trim "$ans")"
+    [[ -z "$ans" ]] && return 0
+    if [[ ! "$ans" =~ ^([1-9]|10)$ ]]; then
+        _UI_STATUS_MSG="Mood must be a number from 1 to 10; not changed."
+        return 0
+    fi
+    if tg_diary_save "$day" "$ans" "" true 2>/dev/null; then
+        tg_diary_mood_label label "$ans"
+        _UI_STATUS_MSG="Mood ${ans}/10 (${label}) saved for ${day}."
+    else
+        _UI_STATUS_MSG="Could not save the mood."
+    fi
+    _tg_ui_cache_clear
+}
+
+# Open a day's page in the user's editor, then ask for the mood.
+# Uses the main loop's variables (dynamic scope) to redraw before asking.
+_tg_ui_diary_write() {
+    local day="$1"
+    _tg_ui_diary_ready || return 1
+    local errf rc=0
+    errf="$(mktemp)"
+    [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
+    tput cnorm 2>/dev/null || true
+    tput rmcup 2>/dev/null || true
+    tg_diary_edit "$day" 2>"$errf" || rc=$?
+    tput smcup 2>/dev/null || true
+    tput civis 2>/dev/null || true
+    _tg_ui_tty_raw
+    printf '\033[2J'
+    _tg_ui_cache_clear
+    if (( rc != 0 )); then
+        _UI_STATUS_MSG="$(_tg_ui_clean_err "$(<"$errf")")"
+        rm -f "$errf"
+        return 1
+    fi
+    rm -f "$errf"
+    case "$_TG_DIARY_EDIT_RESULT" in
+        saved)     _UI_STATUS_MSG="Saved your diary for ${day}." ;;
+        unchanged) _UI_STATUS_MSG="No changes to ${day}." ;;
+        empty)     _UI_STATUS_MSG="The page was empty, so nothing changed (press d on the Diary screen to delete a day)." ;;
+    esac
+    if [[ "$_TG_DIARY_EDIT_RESULT" == "saved" || -n "$_TG_DIARY_EDIT_MOOD" ]]; then
+        _tg_ui_render_screen "${active_view:-8}" "${selected_idx:-0}" "$_UI_STATUS_MSG" "${show_all_tasks:-false}" "${search_query:-}"
+        _tg_ui_diary_ask_mood "$day" "$_TG_DIARY_EDIT_MOOD"
+    fi
+    return 0
+}
+
+_tg_ui_diary_mood_selected() {
+    _tg_ui_diary_ready || return 1
+    local day mood=""
+    _tg_ui_diary_selected_date day
+    local row="${_UI_DIARY_ROWS[_UI_DIARY_IDX]:-}" _d
+    [[ -n "$row" ]] && IFS=$'\x1f' read -r _d mood _ <<< "$row"
+    _tg_ui_diary_ask_mood "$day" "$mood"
+}
+
+_tg_ui_diary_delete_selected() {
+    _tg_ui_diary_ready || return 1
+    local row="${_UI_DIARY_ROWS[_UI_DIARY_IDX]:-}" day flag confirm
+    if [[ -z "$row" ]]; then
+        _UI_STATUS_MSG="No entry selected."
+        return 0
+    fi
+    day="${row%%$'\x1f'*}"
+    flag="${row##*$'\x1f'}"
+    if [[ "$flag" == "new" ]]; then
+        _UI_STATUS_MSG="Nothing written for ${day} yet."
+        return 0
+    fi
+    _tg_ui_prompt confirm "Delete your diary page for ${day}? This cannot be undone. [y/N]: "
+    if [[ ! "$confirm" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        _UI_STATUS_MSG="Delete cancelled."
+        return 0
+    fi
+    if tg_diary_remove "$day" 2>/dev/null; then
+        _UI_STATUS_MSG="Deleted the diary entry for ${day}."
+    else
+        _UI_STATUS_MSG="Could not delete ${day}."
+    fi
+    _tg_ui_cache_clear
+}
+
+_tg_ui_diary_export() {
+    _tg_ui_diary_ready || return 1
+    local out
+    if out="$(tg_diary_export 2>&1 && printf '%s\x1f%s' "$_TG_DIARY_EXPORT_COUNT" "$_TG_DIARY_EXPORT_FILE")"; then
+        _UI_STATUS_MSG="Exported ${out%%$'\x1f'*} entries to ${out#*$'\x1f'}"
+    else
+        _UI_STATUS_MSG="Export failed: $(_tg_ui_clean_err "$out")"
+    fi
+}
+
+# Diary screen body: stats on top, entry list and the selected page.
+_tg_ui_render_diary() {
+    local mw="$1" body_rows="$2"
+    local -n _rd_out=$3
+    _tg_ui_diary_load
+    local n=${#_UI_DIARY_ROWS[@]} q_tag=""
+    [[ -n "$_UI_DIARY_Q" ]] && q_tag=" · search '${_UI_DIARY_Q}'"
+    _UI_PANEL_TITLE="Diary ${_UI_DIM}${_DS_TOTAL:-0} entries${q_tag}"
+    local hint="j/k Day|w Write today|e/Enter Edit day|m Mood|/ Search|J/K Scroll|d Delete|E Export|q Back"
+    if [[ "$_DB_ONLINE" != "true" ]] || ! declare -F tg_diary_rows >/dev/null 2>&1; then
+        _rd_out+=("${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
+        _tg_ui_subscreen_footer "$mw" "$body_rows" "$hint" _rd_out
+        return 0
+    fi
+
+    # Stats
+    local avg="–" acol="$_UI_DIM" alabel=""
+    if (( ${_DS_RATED:-0} > 0 )); then
+        avg="$(( _DS_AVG10 / 10 )).$(( _DS_AVG10 % 10 ))"
+        _tg_ui_mood_colv acol $(( (_DS_AVG10 + 5) / 10 ))
+        tg_diary_mood_label alabel $(( (_DS_AVG10 + 5) / 10 ))
+        alabel=" ${alabel}"
+    fi
+    _rd_out+=("${_UI_DIM}Last 30 days${_UI_RST}  ${_DS_ENTRIES:-0} entries · avg mood ${acol}${avg}${alabel}${_UI_RST} · ${_UI_GREEN}${_DS_GREAT:-0} great ${_DS_GOOD:-0} good${_UI_RST} ${_UI_YELLOW}${_DS_OKAY:-0} okay${_UI_RST} ${_UI_RED}${_DS_BAD:-0} bad ${_DS_AWFUL:-0} awful${_UI_RST}")
+    _rd_out+=("${_UI_DIM}Mood, last 14 days${_UI_RST}  ${_UI_ACCENT}${_DS_SPARK:-}${_UI_RST}   ${_UI_DIM}Streak${_UI_RST} ${_UI_BOLD}${_DS_STREAK:-0}${_UI_RST} day(s) in a row ${_UI_DIM}(best ${_DS_BEST:-0})${_UI_RST}")
+    local rule
+    _tg_ui_rulev rule "─" "$mw"
+    _rd_out+=("${_UI_BORDER}${rule}${_UI_RST}")
+    local avail=$(( body_rows - 3 ))
+    (( avail < 3 )) && avail=3
+
+    local two="false" lw rw list_rows read_rows
+    if (( mw >= 76 )); then
+        two="true"; lw=33; rw=$(( mw - lw - 3 )); list_rows=$avail; read_rows=$avail
+    else
+        lw=$mw; rw=$mw
+        list_rows=$(( avail / 3 )); (( list_rows < 3 )) && list_rows=3
+        (( list_rows > n )) && list_rows=$n
+        (( list_rows < 1 )) && list_rows=1
+        read_rows=$(( avail - list_rows - 1 ))
+        (( read_rows < 2 )) && read_rows=2
+    fi
+
+    # Entry list
+    local -a L=()
+    local start=0 i row ds mood body upd flag y m d wd mon label dots mcol cell
+    local -a wnames=(Sun Mon Tue Wed Thu Fri Sat)
+    (( _UI_DIARY_IDX >= list_rows )) && start=$(( _UI_DIARY_IDX - list_rows + 1 ))
+    if (( n == 0 )); then
+        L+=("${_UI_DIM}No entries match.${_UI_RST}")
+    fi
+    for (( i = start; i < n && i < start + list_rows; i++ )); do
+        row="${_UI_DIARY_ROWS[i]}"
+        IFS=$'\x1f' read -r ds mood body upd flag <<< "$row"
+        y=$(( 10#${ds:0:4} )); m=$(( 10#${ds:5:2} )); d=$(( 10#${ds:8:2} ))
+        _tg_cal_weekday wd "$y" "$m" "$d"
+        mon="${_TG_CAL_MONTHS[m - 1]:0:3}"
+        printf -v label '%s %02d %s %d' "${wnames[wd]}" "$d" "$mon" "$y"
+        if [[ "$flag" == "new" ]]; then
+            cell="  ${_UI_ACCENT}Today${_UI_RST} ${_UI_DIM}· not written yet${_UI_RST}"
+        elif [[ -n "$mood" ]]; then
+            tg_diary_mood_dots dots "$mood"
+            _tg_ui_mood_colv mcol "$mood"
+            printf -v cell '  %s %s%s %2s%s' "$label" "$mcol" "$dots" "$mood" "$_UI_RST"
+        else
+            cell="  ${label} ${_UI_DIM}no mood${_UI_RST}"
+        fi
+        if (( i == _UI_DIARY_IDX )); then
+            _tg_ui_selrowv cell "$cell" "$lw"
+        else
+            _tg_ui_padv cell "$cell" "$lw"
+        fi
+        L+=("$cell")
+    done
+
+    # Reader for the selected entry
+    local -a R=() wrapped=()
+    row="${_UI_DIARY_ROWS[_UI_DIARY_IDX]:-}"
+    if [[ -n "$row" ]]; then
+        IFS=$'\x1f' read -r ds mood body upd flag <<< "$row"
+        y=$(( 10#${ds:0:4} )); m=$(( 10#${ds:5:2} )); d=$(( 10#${ds:8:2} ))
+        _tg_cal_weekday wd "$y" "$m" "$d"
+        local -a wfull=(Sunday Monday Tuesday Wednesday Thursday Friday Saturday)
+        R+=("${_UI_TITLE}${wfull[wd]}, ${d} ${_TG_CAL_MONTHS[m - 1]} ${y}${_UI_RST}")
+        if [[ -n "$mood" ]]; then
+            tg_diary_mood_dots dots "$mood"
+            _tg_ui_mood_colv mcol "$mood"
+            tg_diary_mood_label label "$mood"
+            R+=("Mood ${mcol}${dots} ${mood}/10 ${label}${_UI_RST}${upd:+  ${_UI_DIM}edited ${upd}${_UI_RST}}")
+        else
+            R+=("${_UI_DIM}Mood not set: press ${_UI_KEY}m${_UI_DIM} to rate this day 1-10${_UI_RST}")
+        fi
+        R+=("")
+        local head_n=${#R[@]}
+        if [[ "$flag" == "new" || -z "$body" ]]; then
+            R+=("${_UI_DIM}Nothing written for this day yet.${_UI_RST}")
+            R+=("${_UI_DIM}Press ${_UI_KEY}w${_UI_DIM} (today) or ${_UI_KEY}e${_UI_DIM} (this day) to open your editor and write${_UI_RST}")
+            R+=("${_UI_DIM}how the day went: what you did, what was good or bad.${_UI_RST}")
+        else
+            _tg_ui_wrapv wrapped "$body" "$rw"
+            local room=$(( read_rows - head_n )) total=${#wrapped[@]}
+            (( room < 1 )) && room=1
+            local more="false"
+            if (( total > room )); then
+                more="true"; room=$(( room - 1 ))
+                (( room < 1 )) && room=1
+            fi
+            local max_scroll=$(( total - room ))
+            (( max_scroll < 0 )) && max_scroll=0
+            (( _UI_DIARY_SCROLL > max_scroll )) && _UI_DIARY_SCROLL=$max_scroll
+            (( _UI_DIARY_SCROLL < 0 )) && _UI_DIARY_SCROLL=0
+            for (( i = _UI_DIARY_SCROLL; i < total && i < _UI_DIARY_SCROLL + room; i++ )); do
+                R+=("${wrapped[i]}")
+            done
+            if [[ "$more" == "true" ]]; then
+                R+=("${_UI_DIM}── lines $(( _UI_DIARY_SCROLL + 1 ))-$(( i )) of ${total} · J/K scroll ──${_UI_RST}")
+            fi
+        fi
+    fi
+
+    if [[ "$two" == "true" ]]; then
+        local left right
+        for (( i = 0; i < avail; i++ )); do
+            left="${L[i]:-}"
+            [[ -z "${L[i]+x}" ]] && printf -v left '%*s' "$lw" ""
+            _tg_ui_padv right "${R[i]:-}" "$rw"
+            _rd_out+=("${left}${_UI_BORDER} │ ${_UI_RST}${right}")
+        done
+    else
+        _rd_out+=("${L[@]}")
+        _rd_out+=("${_UI_BORDER}${rule}${_UI_RST}")
+        for (( i = 0; i < read_rows && i < ${#R[@]}; i++ )); do
+            _rd_out+=("${R[i]}")
+        done
+    fi
+    _tg_ui_subscreen_footer "$mw" "$body_rows" "$hint" _rd_out
     return 0
 }
 
@@ -2525,16 +2985,28 @@ _tg_ui_cal_big() {
                         else
                             txt=" ${txt}"
                         fi
+                        local used=3
                         if (( y == ty && m == tm && day == td )); then
                             cell="${_UI_GREEN}${txt} today${_UI_RST}"
+                            used=9
                         else
                             cell="${_UI_WHITE}${txt}${_UI_RST}"
                         fi
+                        local dmood="${_UI_CAL_MOOD[$day]:-}" mtxt=""
+                        if [[ -n "$dmood" ]]; then
+                            local dmcol
+                            _tg_ui_mood_colv dmcol "$dmood"
+                            mtxt=" ●${dmood}"
+                            cell+="${dmcol}${mtxt}${_UI_RST}"
+                        elif [[ -n "${_UI_CAL_NOTE[$day]:-}" ]]; then
+                            mtxt=" ✎"
+                            cell+="${_UI_DIM}${mtxt}${_UI_RST}"
+                        fi
+                        used=$(( used + ${#mtxt} ))
                         if (( n > 0 )) && (( cw[c] >= 12 )); then
                             local cnt="${n} task"
                             (( n > 1 )) && cnt+="s"
-                            local used=3
-                            (( y == ty && m == tm && day == td )) && used=9
+                            (( cw[c] - used - ${#cnt} - 1 < 1 )) && cnt="${n}t"
                             local gap=$(( cw[c] - used - ${#cnt} - 1 ))
                             (( gap >= 1 )) && cell+="$(printf '%*s' "$gap" "")${_UI_DIM}${cnt}${_UI_RST}"
                         fi
@@ -2582,9 +3054,21 @@ _tg_ui_cal_big() {
     # Footer: full details of the selected day.
     _tg_ui_rulev rule "─" "$mw"
     _cb_out+=("${_UI_BORDER}${rule}${_UI_RST}")
-    local detail="${_UI_TITLE}$(printf '%04d-%02d-%02d' "$y" "$m" "$sel")${_UI_RST} "
+    local detail sel_date
+    printf -v sel_date '%04d-%02d-%02d' "$y" "$m" "$sel"
+    detail="${_UI_TITLE}${sel_date}${_UI_RST} "
+    local smood="${_UI_CAL_MOOD[$sel]:-}" snote="${_UI_CAL_NOTE[$sel]:-}"
+    if [[ -n "$smood" ]]; then
+        local smcol smlabel
+        _tg_ui_mood_colv smcol "$smood"
+        tg_diary_mood_label smlabel "$smood"
+        detail+="${smcol}●${smood} ${smlabel}${_UI_RST} "
+    fi
+    if [[ -n "${snote// /}" ]]; then
+        detail+="${_UI_DIM}✎${_UI_RST} ${snote} ${_UI_DIM}·${_UI_RST} "
+    fi
     if (( ${per_n[$sel]:-0} == 0 )); then
-        detail+="${_UI_DIM}no tasks due — press ${_UI_KEY}a${_UI_DIM} to add one${_UI_RST}"
+        detail+="${_UI_DIM}no tasks due — ${_UI_KEY}a${_UI_DIM} add task · ${_UI_KEY}w${_UI_DIM} write diary${_UI_RST}"
     else
         local -a sel_rows=()
         mapfile -t sel_rows <<< "${per_day[$sel]}"
@@ -2673,7 +3157,7 @@ EOF
     local tick_counter=0 backend_ticks=0
     local quit_requested="false"
     local key=""
-    local -a view_cycle=(1 2 3 4 5 6 7 A)
+    local -a view_cycle=(1 2 3 4 5 6 7 8 A)
 
     # The dashboard runs without errexit: a failing query must never kill the TUI.
     set +e
@@ -2739,7 +3223,7 @@ EOF
                     quit_requested="true"
                 fi
                 ;;
-            1|3|4|5|6|7|A|'?')
+            1|3|4|5|6|7|8|A|'?')
                 active_view="$key"
                 [[ "$key" == "1" ]] && _tg_ui_refresh_data "1" "false" ""
                 ;;
@@ -2776,12 +3260,54 @@ EOF
             j|DOWN|UP|h|l|LEFT|RIGHT)
                 _tg_ui_handle_move "$key"
                 ;;
-            g) selected_idx=0 ;;
-            G) selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 )) ;;
+            g)
+                if [[ "$active_view" == "8" ]]; then
+                    _UI_DIARY_IDX=0; _UI_DIARY_SCROLL=0
+                else
+                    selected_idx=0
+                fi
+                ;;
+            G)
+                if [[ "$active_view" == "8" ]]; then
+                    _UI_DIARY_IDX=$(( ${#_UI_DIARY_ROWS[@]} - 1 )); _UI_DIARY_SCROLL=0
+                else
+                    selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 ))
+                fi
+                ;;
+            J)
+                [[ "$active_view" == "8" ]] && _UI_DIARY_SCROLL=$(( _UI_DIARY_SCROLL + 3 ))
+                ;;
+            K)
+                if [[ "$active_view" == "8" ]]; then
+                    _UI_DIARY_SCROLL=$(( _UI_DIARY_SCROLL - 3 ))
+                    (( _UI_DIARY_SCROLL < 0 )) && _UI_DIARY_SCROLL=0
+                fi
+                ;;
+            w|W)
+                if [[ "$active_view" == "7" ]]; then
+                    local wday
+                    _tg_ui_cal_selected_date wday
+                    _tg_ui_diary_write "$wday"
+                else
+                    local wtoday
+                    printf -v wtoday '%(%Y-%m-%d)T' -1
+                    _tg_ui_diary_write "$wtoday"
+                    if [[ "$active_view" == "8" ]]; then
+                        _UI_DIARY_IDX=0; _UI_DIARY_SCROLL=0
+                    fi
+                fi
+                ;;
+            E)
+                [[ "$active_view" == "8" ]] && _tg_ui_diary_export
+                ;;
             x|X|"")
                 if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
                     _tg_ui_toggle_selected_task "$selected_idx"
                     _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
+                elif [[ "$active_view" == "8" && "$key" == "" ]]; then
+                    local eday
+                    _tg_ui_diary_selected_date eday
+                    _tg_ui_diary_write "$eday"
                 fi
                 ;;
             i)
@@ -2799,13 +3325,19 @@ EOF
                 fi
                 ;;
             e)
-                if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+                if [[ "$active_view" == "8" ]]; then
+                    local eday
+                    _tg_ui_diary_selected_date eday
+                    _tg_ui_diary_write "$eday"
+                elif [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
                     _tg_ui_edit_selected_task "$selected_idx"
                     _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
                 ;;
             d)
-                if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+                if [[ "$active_view" == "8" ]]; then
+                    _tg_ui_diary_delete_selected
+                elif [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
                     _tg_ui_delete_selected_task "$selected_idx"
                     _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
@@ -2824,7 +3356,11 @@ EOF
                 fi
                 ;;
             /)
-                if [[ "$active_view" == "2" ]]; then
+                if [[ "$active_view" == "8" ]]; then
+                    _tg_ui_prompt _UI_DIARY_Q "Search your diary (blank shows all): "
+                    _UI_DIARY_Q="$(tg_trim "$_UI_DIARY_Q")"
+                    _UI_DIARY_IDX=0; _UI_DIARY_SCROLL=0
+                elif [[ "$active_view" == "2" ]]; then
                     _tg_ui_prompt search_query "Search tasks (blank clears): "
                     search_query="$(tg_trim "$search_query")"
                     _tg_ui_refresh_data "2" "$show_all_tasks" "$search_query"
@@ -2832,12 +3368,16 @@ EOF
                 fi
                 ;;
             " "|f)
-                if [[ "$active_view" == "1" || "$active_view" == "3" ]]; then
+                if [[ "$active_view" == "1" || "$active_view" == "2" || "$active_view" == "3" ]]; then
+                    if [[ "$active_view" != "3" ]]; then
+                        _UI_FOLLOW_LAST=""
+                        _tg_ui_focus_follow_selection "$selected_idx"
+                    fi
                     _tg_ui_focus_start_or_toggle
                 fi
                 ;;
             S|s)
-                if [[ "$active_view" == "1" || "$active_view" == "3" ]]; then
+                if [[ "$active_view" == "1" || "$active_view" == "2" || "$active_view" == "3" ]]; then
                     _tg_ui_focus_stop
                     _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
                 fi
@@ -2904,6 +3444,7 @@ EOF
                         if [[ -n "$ttitle" ]]; then
                             _FOCUS_TASK_ID="$tid"
                             _FOCUS_TASK_TITLE="$ttitle"
+                            _UI_FOLLOW_LAST="$tid"
                             _UI_STATUS_MSG="Focus target: #${tid} ${ttitle}"
                             [[ "$_FOCUS_STATE" != "idle" ]] && _UI_STATUS_MSG+=" (applies to the next session)"
                         else
@@ -2943,7 +3484,11 @@ EOF
                 fi
                 ;;
             m)
-                [[ "$active_view" == "5" ]] && _tg_ui_ai_next_model
+                if [[ "$active_view" == "5" ]]; then
+                    _tg_ui_ai_next_model
+                elif [[ "$active_view" == "8" ]]; then
+                    _tg_ui_diary_mood_selected
+                fi
                 ;;
             L)
                 [[ "$active_view" == "5" ]] && _tg_ui_ai_load
@@ -2976,6 +3521,13 @@ EOF
             *)
                 ;;
         esac
+
+        # The selected task (Dashboard / Tasks) is the next focus target.
+        if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+            (( selected_idx >= ${#_UI_TASK_ROWS[@]} )) && selected_idx=$(( ${#_UI_TASK_ROWS[@]} - 1 ))
+            (( selected_idx < 0 )) && selected_idx=0
+            _tg_ui_focus_follow_selection "$selected_idx"
+        fi
 
         if [[ "$quit_requested" == "true" && "$_FOCUS_STATE" == "running" && "$key" != "TICK" ]]; then
             local answer
