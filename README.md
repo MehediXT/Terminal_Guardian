@@ -10,7 +10,7 @@
 
 Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data lives in **PostgreSQL**, with an automatic offline **SQLite** fallback that syncs back when PostgreSQL is reachable again.
 
-![Terminal Guardian dashboard](pics/newupdate0.1.png)
+![Terminal Guardian dashboard](pics/update0.5.png)
 
 ## Contents
 
