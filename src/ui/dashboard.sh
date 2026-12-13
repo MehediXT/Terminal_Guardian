@@ -2138,8 +2138,11 @@ _tg_ui_ai_ready() {
 _tg_ui_ai_installed() {
     _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
     local _st models _ld
+    local -a names=()
     IFS=$'\x1f' read -r _st models _ld <<< "$_UI_CACHE_OUT"
-    printf '%s\n' $models
+    read -r -a names <<< "$models"
+    (( ${#names[@]} )) && printf '%s\n' "${names[@]}"
+    return 0
 }
 
 _tg_ui_ai_load() {
