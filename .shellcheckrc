@@ -12,3 +12,9 @@ source-path=SCRIPTDIR/..
 #   SC2034  "appears unused" (defined in core/utils.sh, used elsewhere)
 # SC2178 is a known false positive for namerefs (local -n out_lines=$1).
 disable=SC2154,SC2034,SC2178
+
+# Optional style checks turned on by enable=all that this codebase does not follow:
+#   SC2250  require-variable-braces: "$var" vs "${var}" (~3000 hits, style only)
+#   SC2312  check-extra-masked-returns: every $(cmd) inside another command
+#   SC2249  add-default-case: case statements over fixed, known value lists
+disable=SC2250,SC2312,SC2249

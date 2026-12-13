@@ -64,8 +64,9 @@ _tg_db_assign_env_key() {
 
 # Safely load database settings from a .env file without eval/source.
 # Variables exported in the environment always win over the file.
+# The file is $TG_ENV_FILE when set, otherwise the default location.
 tg_db_load_env() {
-    local env_file="${1:-${TG_ENV_FILE:-$(_tg_db_default_env_file)}}"
+    local env_file="${TG_ENV_FILE:-$(_tg_db_default_env_file)}"
     _TG_DB_ENV_LOADED="true"
     [[ -f "$env_file" ]] || return 0
 

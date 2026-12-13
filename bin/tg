@@ -270,6 +270,8 @@ main() {
         esac
     done
 
+    # tg_config_load logs its own errors; we only pass its exit status on.
+    # shellcheck disable=SC2310
     tg_config_load "$config_override" || return $?
     if [[ -n "$config_override" ]]; then
         TG_CONFIG_OVERRIDE_ACTIVE="true"

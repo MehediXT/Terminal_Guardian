@@ -124,7 +124,7 @@ tg_report_daily() {
     printf '  Time focused     : %s\n' "$(tg_format_duration "${f_secs:-0}")"
     if (( ${f_secs:-0} > 0 )); then
         local goal_min=$(( ${TG_FOCUS_MINUTES:-50} * 4 ))
-        local pct=$(( ${f_secs} * 100 / (goal_min * 60) ))
+        local pct=$(( f_secs * 100 / (goal_min * 60) ))
         printf '  Daily goal       : %s %d%% of %s\n' "$(tg_bar "$pct" 20)" "$(( pct > 100 ? 100 : pct ))" "$(tg_format_duration $(( goal_min * 60 )))"
     fi
 
