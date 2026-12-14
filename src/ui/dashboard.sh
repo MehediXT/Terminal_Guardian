@@ -224,6 +224,22 @@ _tg_ui_barv() {
     _bar_out="${bar_color}${fill_str}${_UI_BORDER}${empty_str}${_UI_RST}"
 }
 
+# Sparkline of 0-100 values, one block character per value: ▁ (0) .. █ (100).
+#   _tg_ui_sparkv <var> <value>...
+_UI_SPARK_CHARS=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+_tg_ui_sparkv() {
+    local -n _sp_out=$1
+    shift
+    local v level
+    _sp_out=""
+    for v in "$@"; do
+        [[ "$v" =~ ^[0-9]+$ ]] || v=0
+        (( v > 100 )) && v=100
+        level=$(( v * 7 / 100 ))
+        _sp_out+="${_UI_SPARK_CHARS[level]}"
+    done
+}
+
 _tg_ui_bar() {
     local b
     _tg_ui_barv b "$1" "${2:-12}" "${3:-85}"
@@ -329,6 +345,9 @@ _tg_ui_get_terminal_size() {
 
 _PREV_CPU_TOTAL=0
 _PREV_CPU_IDLE=0
+# Recent CPU% samples, oldest first, drawn as a sparkline next to the CPU bar.
+_UI_CPU_HIST=()
+_UI_CPU_HIST_LEN=10
 _PREV_NET_RX=0
 _PREV_NET_TX=0
 _PREV_NET_TS=0
@@ -348,7 +367,7 @@ _tg_ui_collect_system_metrics() {
 
     # CPU usage from /proc/stat using delta since previous sample
     if [[ -r /proc/stat ]]; then
-        local _c u n s i w q sq st
+        local _c u n s i w q sq st cpu_sampled="true"
         read -r _c u n s i w q sq st _ < /proc/stat
         local idle=$(( i + w ))
         local total=$(( u + n + s + idle + q + sq + st ))
@@ -376,7 +395,16 @@ _tg_ui_collect_system_metrics() {
                 _SYS_CPU_PCT=$(( (100 * (dtotal - didle)) / dtotal ))
                 _PREV_CPU_TOTAL="$total"
                 _PREV_CPU_IDLE="$idle"
+            else
+                # No time passed since the last sample: keep the last reading
+                # instead of reporting (and graphing) a fake 0%.
+                (( ${#_UI_CPU_HIST[@]} )) && _SYS_CPU_PCT="${_UI_CPU_HIST[-1]}"
+                cpu_sampled="false"
             fi
+        fi
+        if [[ "$cpu_sampled" == "true" ]]; then
+            _UI_CPU_HIST+=("$_SYS_CPU_PCT")
+            (( ${#_UI_CPU_HIST[@]} > _UI_CPU_HIST_LEN )) && _UI_CPU_HIST=("${_UI_CPU_HIST[@]:1}")
         fi
     fi
 
@@ -1129,9 +1157,11 @@ _tg_ui_build_system_panel() {
     _tg_ui_barv disk_bar "$_SYS_DISK_PCT" "$bar_w" "${TG_DISK_THRESHOLD:-85}"
     local lw=$(( pw - 5 ))
 
-    # Every row reads "NN%" first; memory and disk add "used/total" after it.
+    # Every row reads "NN%" first; CPU adds a sparkline of its recent samples,
+    # memory and disk add "used/total".
     printf -v v '%3s%%' "$_SYS_CPU_PCT"
-    out_lines+=("${_UI_DIM}CPU ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${cpu_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    _tg_ui_sparkv size "${_UI_CPU_HIST[@]}"
+    out_lines+=("${_UI_DIM}CPU ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${cpu_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST} ${_UI_GREEN_SOFT}${size}${_UI_RST}")
     printf -v v '%3s%%' "$_SYS_MEM_PCT"
     _tg_ui_truncv size "${_SYS_MEM_LABEL/G \/ //}" 10
     out_lines+=("${_UI_DIM}MEM ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${mem_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST} ${_UI_DIM}${size}${_UI_RST}")
