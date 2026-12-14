@@ -198,20 +198,24 @@ _tg_ui_rulev() {
     _rv_out="${_UI_RULE_CACHE[$_rv_key]}"
 }
 
-# Progress bar colored by threshold: _tg_ui_barv <var> <pct> [width]
+# Usage bar: red at or above <threshold> (default 85), yellow within 25 points
+# of it, green below. Pass the matching alert threshold (TG_CPU_THRESHOLD...)
+# so the colors agree with when `tg alerts` would fire.
+#   _tg_ui_barv <var> <pct> [width] [threshold]
 _tg_ui_barv() {
     local -n _bar_out=$1
-    local pct="${2:-0}" bar_width="${3:-12}"
+    local pct="${2:-0}" bar_width="${3:-12}" threshold="${4:-85}"
     [[ "$pct" =~ ^-?[0-9]+$ ]] || pct=0
+    [[ "$threshold" =~ ^[0-9]+$ ]] || threshold=85
     (( pct < 0 )) && pct=0
     (( pct > 100 )) && pct=100
     local filled=$(( (pct * bar_width + 50) / 100 ))
     (( filled > bar_width )) && filled="$bar_width"
     local empty=$(( bar_width - filled ))
     local bar_color="$_UI_GREEN_SOFT"
-    if (( pct >= 85 )); then
+    if (( pct >= threshold )); then
         bar_color="$_UI_RED"
-    elif (( pct >= 60 )); then
+    elif (( pct >= threshold - 25 )); then
         bar_color="$_UI_YELLOW"
     fi
     local fill_str="" empty_str=""
@@ -222,7 +226,7 @@ _tg_ui_barv() {
 
 _tg_ui_bar() {
     local b
-    _tg_ui_barv b "$1" "${2:-12}"
+    _tg_ui_barv b "$1" "${2:-12}" "${3:-85}"
     printf '%s' "$b"
 }
 
@@ -334,6 +338,7 @@ _tg_ui_collect_system_metrics() {
     _SYS_MEM_PCT="0"
     _SYS_MEM_LABEL="0G / 0G"
     _SYS_DISK_PCT="0"
+    _SYS_DISK_LABEL=""
     _SYS_LOAD="0.00, 0.00, 0.00"
     _SYS_UPTIME="0m"
     _SYS_NET_LABEL="↑ 0 B/s  ↓ 0 B/s"
@@ -392,11 +397,15 @@ _tg_ui_collect_system_metrics() {
         fi
     fi
 
-    # Disk usage for /
+    # Disk usage for /: percent plus "used/total" in GB
     if command -v df >/dev/null 2>&1; then
-        local pct_raw
-        pct_raw="$(df -P / 2>/dev/null | awk 'NR==2 { gsub(/%/, "", $5); print $5 }')"
-        [[ "$pct_raw" =~ ^[0-9]+$ ]] && _SYS_DISK_PCT="$pct_raw"
+        local pct_raw disk_used disk_total
+        read -r pct_raw disk_used disk_total < <(df -P / 2>/dev/null | awk 'NR==2 {
+            gsub(/%/, "", $5); printf "%s %.0f %.0f\n", $5, $3 / 1048576, $2 / 1048576 }')
+        if [[ "$pct_raw" =~ ^[0-9]+$ ]]; then
+            _SYS_DISK_PCT="$pct_raw"
+            _SYS_DISK_LABEL="${disk_used}/${disk_total}G"
+        fi
     fi
 
     # Load average
@@ -1101,18 +1110,21 @@ _tg_ui_build_system_panel() {
     local bar_w=$(( pw - 5 - 2 - 15 ))
     (( bar_w > 24 )) && bar_w=24
     (( bar_w < 6 )) && bar_w=6
-    local cpu_bar mem_bar disk_bar v
-    _tg_ui_barv cpu_bar "$_SYS_CPU_PCT" "$bar_w"
-    _tg_ui_barv mem_bar "$_SYS_MEM_PCT" "$bar_w"
-    _tg_ui_barv disk_bar "$_SYS_DISK_PCT" "$bar_w"
+    local cpu_bar mem_bar disk_bar v size
+    _tg_ui_barv cpu_bar "$_SYS_CPU_PCT" "$bar_w" "${TG_CPU_THRESHOLD:-90}"
+    _tg_ui_barv mem_bar "$_SYS_MEM_PCT" "$bar_w" "${TG_MEMORY_THRESHOLD:-90}"
+    _tg_ui_barv disk_bar "$_SYS_DISK_PCT" "$bar_w" "${TG_DISK_THRESHOLD:-85}"
     local lw=$(( pw - 5 ))
 
+    # Every row reads "NN%" first; memory and disk add "used/total" after it.
     printf -v v '%3s%%' "$_SYS_CPU_PCT"
     out_lines+=("${_UI_DIM}CPU ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${cpu_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
-    _tg_ui_truncv v "$_SYS_MEM_LABEL" 14
-    out_lines+=("${_UI_DIM}MEM ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${mem_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    printf -v v '%3s%%' "$_SYS_MEM_PCT"
+    _tg_ui_truncv size "${_SYS_MEM_LABEL/G \/ //}" 10
+    out_lines+=("${_UI_DIM}MEM ${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${mem_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST} ${_UI_DIM}${size}${_UI_RST}")
     printf -v v '%3s%%' "$_SYS_DISK_PCT"
-    out_lines+=("${_UI_DIM}DISK${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${disk_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST}")
+    _tg_ui_truncv size "$_SYS_DISK_LABEL" 10
+    out_lines+=("${_UI_DIM}DISK${_UI_RST} ${_UI_BORDER}▕${_UI_RST}${disk_bar}${_UI_BORDER}▏${_UI_RST} ${_UI_WHITE}${v}${_UI_RST} ${_UI_DIM}${size}${_UI_RST}")
     _tg_ui_truncv v "$_SYS_LOAD" "$lw"
     out_lines+=("${_UI_DIM}LOAD${_UI_RST} ${v}")
     _tg_ui_truncv v "$_SYS_UPTIME" "$lw"
@@ -1562,9 +1574,9 @@ _tg_ui_render_subscreen() {
             ;;
         4)
             _UI_PANEL_TITLE="System Monitor ${_UI_DIM}live"
-            out_lines+=("  CPU Usage    : $(printf '%-14s' "${_SYS_CPU_PCT}%") $(_tg_ui_bar "$_SYS_CPU_PCT" 24)")
-            out_lines+=("  Memory Usage : $(printf '%-14s' "$_SYS_MEM_LABEL") $(_tg_ui_bar "$_SYS_MEM_PCT" 24) (${_SYS_MEM_PCT}%)")
-            out_lines+=("  Disk (/)     : $(printf '%-14s' "${_SYS_DISK_PCT}%") $(_tg_ui_bar "$_SYS_DISK_PCT" 24)")
+            out_lines+=("  CPU Usage    : $(printf '%-14s' "${_SYS_CPU_PCT}%") $(_tg_ui_bar "$_SYS_CPU_PCT" 24 "${TG_CPU_THRESHOLD:-90}")")
+            out_lines+=("  Memory Usage : $(printf '%-14s' "$_SYS_MEM_LABEL") $(_tg_ui_bar "$_SYS_MEM_PCT" 24 "${TG_MEMORY_THRESHOLD:-90}") (${_SYS_MEM_PCT}%)")
+            out_lines+=("  Disk (/)     : $(printf '%-14s' "${_SYS_DISK_PCT}%") $(_tg_ui_bar "$_SYS_DISK_PCT" 24 "${TG_DISK_THRESHOLD:-85}") ${_SYS_DISK_LABEL:+(${_SYS_DISK_LABEL})}")
             out_lines+=("  Load Average : ${_SYS_LOAD}   |   Uptime: ${_SYS_UPTIME}")
             out_lines+=("  Network      : ${_SYS_NET_LABEL}")
             out_lines+=("")
