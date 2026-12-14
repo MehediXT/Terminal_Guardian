@@ -1047,7 +1047,17 @@ _tg_ui_build_tasks_panel() {
     local selected_idx="$3"
     local -n out_lines=$4
     out_lines=()
-    _UI_PT_TASKS="Today's Tasks ${_UI_DIM}${_UI_TASKS_DONE}/${_UI_TASKS_TOTAL} done"
+    # "Today's Tasks 3/7 done ▰▰▰▱▱▱▱▱": an 8-cell progress bar after the count.
+    local progress=""
+    if (( _UI_TASKS_TOTAL > 0 )); then
+        local cells=8 filled done_cells="" todo_cells=""
+        filled=$(( _UI_TASKS_DONE * cells / _UI_TASKS_TOTAL ))
+        (( filled > cells )) && filled=$cells
+        (( filled > 0 )) && _tg_ui_rulev done_cells "▰" "$filled"
+        (( filled < cells )) && _tg_ui_rulev todo_cells "▱" $(( cells - filled ))
+        progress=" ${_UI_GREEN_SOFT}${done_cells}${_UI_BORDER}${todo_cells}"
+    fi
+    _UI_PT_TASKS="Today's Tasks ${_UI_DIM}${_UI_TASKS_DONE}/${_UI_TASKS_TOTAL} done${progress}"
 
     if [[ "$_DB_ONLINE" != "true" ]]; then
         local m
@@ -1065,7 +1075,9 @@ _tg_ui_build_tasks_panel() {
 
     local due_w=7
     (( pw < 34 )) && due_w=5
-    local title_max=$(( pw - 4 - 1 - 4 - 1 - due_w ))
+    # icon, title, priority badge, then a 2-space gap so "High" and the due
+    # date never read as one label ("High Overdue").
+    local title_max=$(( pw - 4 - 1 - 4 - 2 - due_w ))
     (( title_max < 5 )) && title_max=5
 
     local offset=0
@@ -1085,15 +1097,16 @@ _tg_ui_build_tasks_panel() {
             *)           icon="${_UI_DIM}○${_UI_RST}" ;;
         esac
         if [[ "$due_label" == "Overdue" && "$status" != "completed" ]]; then
-            due_col="${_UI_RED}${due_col}${_UI_RST}"
+            # Inverted red tag: stands apart from the red "High" badge.
+            [[ -n "$_UI_RST" ]] && due_col="${_UI_RED}"$'\033[7m'"${due_col}${_UI_RST}"
         else
             due_col="${_UI_DIM}${due_col}${_UI_RST}"
         fi
         if (( idx == selected_idx )); then
-            line="${_UI_ACCENT}▸${_UI_RST} ${icon} ${t} ${badge} ${due_col}"
+            line="${_UI_ACCENT}▸${_UI_RST} ${icon} ${t} ${badge}  ${due_col}"
             _tg_ui_selrowv line "$line" "$pw"
         else
-            line="  ${icon} ${t} ${badge} ${due_col}"
+            line="  ${icon} ${t} ${badge}  ${due_col}"
         fi
         out_lines+=("$line")
     done
