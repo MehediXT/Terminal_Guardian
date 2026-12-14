@@ -8,7 +8,7 @@
 
 > Your personal productivity and Linux system guardian, all in the terminal.
 
-Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data lives in **PostgreSQL**, with an automatic offline **SQLite** fallback that syncs back when PostgreSQL is reachable again.
+Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data is stored in **SQLite** with no setup at all; if you also run **PostgreSQL**, `tg` uses it and syncs anything you did offline back to it when it is reachable again.
 
 ![Terminal Guardian dashboard](pics/update0.5.png)
 
@@ -67,6 +67,8 @@ cd Terminal_Guardian
 make install          # code in ~/.local/lib/terminal-guardian, command ~/.local/bin/tg
 tg db check           # PostgreSQL if reachable, otherwise local SQLite
 ```
+
+If `sqlite3` is missing, `make install` offers to install it with your package manager (apt, dnf, pacman, zypper or apk) so the database works straight away. Set `TG_INSTALL_DEPS=yes` to install it without the question, or `TG_INSTALL_DEPS=no` to skip it.
 
 You can also run it from the repo without installing: `./bin/tg`.
 
