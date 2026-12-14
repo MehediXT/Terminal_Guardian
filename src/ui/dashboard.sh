@@ -599,7 +599,13 @@ _tg_ui_collect_db_data() {
                 SELECT 'ACT',
                        CASE WHEN date(ts, 'localtime') = date('now', 'localtime')
                             THEN strftime('%H:%M', ts, 'localtime')
-                            ELSE strftime('%m-%d', ts, 'localtime') END,
+                            WHEN date(ts, 'localtime') = date('now', 'localtime', '-1 day')
+                            THEN 'Yest'
+                            -- 'Dec 6': SQLite's strftime has no month names
+                            ELSE substr('JanFebMarAprMayJunJulAugSepOctNovDec',
+                                        (CAST(strftime('%m', ts, 'localtime') AS INTEGER) - 1) * 3 + 1, 3)
+                                 || ' ' || CAST(CAST(strftime('%d', ts, 'localtime') AS INTEGER) AS TEXT)
+                       END,
                        tag, summary, '', '', ''
                 FROM (
                     SELECT completed_at AS ts, 'Task' AS tag, 'Completed: ' || title AS summary
@@ -616,7 +622,7 @@ _tg_ui_collect_db_data() {
                     FROM alert_events
                 ) feed
                 ORDER BY datetime(ts) DESC
-                LIMIT 8;
+                LIMIT ${_UI_ACTIVITY_LIMIT};
             " -noheader -separator $'\x1f'
         )"; then
             return 0
@@ -640,6 +646,7 @@ _tg_ui_collect_db_data() {
     if ! combined="$(
         _tg_ui_quiet_psql -t -A -F $'\x1f' \
             -v task_limit="$task_limit" \
+            -v act_limit="$_UI_ACTIVITY_LIMIT" \
             -v show_all="$show_all_tasks" \
             -v search_q="$search_query" \
             -f - <<'SQL'
@@ -691,7 +698,10 @@ ORDER BY
 LIMIT :'task_limit'::INTEGER;
 
 SELECT 'ACT',
-       CASE WHEN ts::date = CURRENT_DATE THEN TO_CHAR(ts, 'HH24:MI') ELSE TO_CHAR(ts, 'MM-DD') END,
+       CASE WHEN ts::date = CURRENT_DATE THEN TO_CHAR(ts, 'HH24:MI')
+            WHEN ts::date = CURRENT_DATE - 1 THEN 'Yest'
+            ELSE TO_CHAR(ts, 'Mon FMDD')
+       END,
        tag, summary, '', '', ''
 FROM (
     SELECT completed_at AS ts, 'Task' AS tag, 'Completed: ' || title AS summary
@@ -707,7 +717,7 @@ FROM (
     FROM alert_events
 ) feed
 ORDER BY ts DESC
-LIMIT 8;
+LIMIT :'act_limit'::INTEGER;
 SQL
     )"; then
         if _tg_ui_quiet_psql -t -A -c "SELECT 1;" </dev/null >/dev/null; then
@@ -1338,8 +1348,8 @@ _tg_ui_build_activity_panel() {
             Alert) tag_colored="${_UI_YELLOW}● alert${_UI_RST}" ;;
             *)     printf -v tag_colored '● %-5s' "$tag" ;;
         esac
-        _tg_ui_truncv s "$summary" "$(( pw - 16 ))"
-        printf -v ts_label '%5s' "$ts_label"
+        _tg_ui_truncv s "$summary" "$(( pw - 17 ))"
+        printf -v ts_label '%6s' "$ts_label"   # "04:01", "Yest" or "Dec 14"
         out_lines+=("${_UI_DIM}${ts_label}${_UI_RST}  ${tag_colored}  ${s}")
         i=$(( i + 1 ))
     done
@@ -1931,6 +1941,13 @@ _tg_ui_render_screen() {
         local act_rows=$(( content / 4 ))
         (( act_rows < 3 )) && act_rows=3
         local top_rows=$(( content - mid_rows - act_rows ))
+        # The top panels never need more than _UI_TOP_MAX_ROWS (system panel
+        # with 8 processes; at most 10 tasks are loaded). On tall terminals
+        # give the leftover rows to Recent Activity instead of blank space.
+        if (( top_rows > _UI_TOP_MAX_ROWS )); then
+            act_rows=$(( act_rows + top_rows - _UI_TOP_MAX_ROWS ))
+            top_rows=$_UI_TOP_MAX_ROWS
+        fi
         (( top_rows < 5 )) && top_rows=5
 
         local -a t_lines=() s_lines=() f_lines=() a_lines=() act_lines=()
@@ -3177,6 +3194,13 @@ _tg_ui_flush_input() {
     done
     _UI_PENDING_KEY=""
 }
+
+# Tallest the dashboard's top row (Today's Tasks | System) ever needs to be:
+# 6 metric rows + blank + header + 8 processes = 16, which also fits the
+# 10 tasks loaded below.
+_UI_TOP_MAX_ROWS=16
+# Activity entries loaded for the dashboard; enough to fill a tall terminal.
+_UI_ACTIVITY_LIMIT=30
 
 # Reload task/activity data with the limits and filters appropriate for a view.
 _tg_ui_refresh_data() {
