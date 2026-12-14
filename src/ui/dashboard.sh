@@ -1128,12 +1128,18 @@ _tg_ui_build_system_panel() {
         out_lines+=("")
         out_lines+=("${_UI_DIM}TOP PROCESSES            CPU    MEM${_UI_RST}")
         _tg_ui_cached "ps_mini" 3 _tg_ui_q_top_procs 8
-        local pname pcpu pmem n=0
-        while read -r pname pcpu pmem; do
+        local pname pcount pcpu pmem label n=0
+        while IFS=$'\t' read -r pname pcount pcpu pmem; do
             [[ -z "$pname" ]] && continue
             (( n >= spare )) && break
-            _tg_ui_truncv pname "$pname" 22
-            printf -v v '%-22s %5s%% %5s%%' "$pname" "$pcpu" "$pmem"
+            if (( pcount > 1 )); then
+                _tg_ui_truncv pname "$pname" $(( 22 - 2 - ${#pcount} ))
+                label="${pname} ${_UI_DIM}×${pcount}${_UI_RST}"
+            else
+                _tg_ui_truncv label "$pname" 22
+            fi
+            _tg_ui_padv label "$label" 22
+            printf -v v '%s %5s%% %5s%%' "$label" "$pcpu" "$pmem"
             out_lines+=("$v")
             n=$(( n + 1 ))
         done <<< "$_UI_CACHE_OUT"
@@ -1141,8 +1147,24 @@ _tg_ui_build_system_panel() {
     return 0
 }
 
+# Busiest programs by CPU, one row per program name: a browser with 14
+# processes shows once as "brave ×14" with their CPU and memory added up.
+# Output: name<TAB>count<TAB>cpu%<TAB>mem%
+# The ps/awk/sort/head of this pipeline are children of this shell; skip them
+# so the query does not list itself.
 _tg_ui_q_top_procs() {
-    ps -eo comm,%cpu,%mem --sort=-%cpu --no-headers 2>/dev/null | head -n "${1:-5}"
+    local self="$BASHPID"   # read here: inside the pipeline it would be the child's PID
+    ps -eo ppid,%cpu,%mem,comm --no-headers 2>/dev/null | awk -v self="$self" '
+        $1 == self { next }
+        {
+            name = $0
+            # Drop the first three fields; comm (the rest) may contain spaces.
+            sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+/, "", name)
+            cpu[name] += $2; mem[name] += $3; count[name]++
+        }
+        END {
+            for (name in cpu) printf "%s\t%d\t%.1f\t%.1f\n", name, count[name], cpu[name], mem[name]
+        }' | sort -t $'\t' -k3,3nr -k4,4nr | head -n "${1:-5}"
 }
 
 _tg_ui_build_focus_panel() {
