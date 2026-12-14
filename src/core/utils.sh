@@ -20,8 +20,23 @@ tg_require_cmd() {
     local cmd="$1"
     if ! command -v "$cmd" >/dev/null 2>&1; then
         tg_log_error "Required command not found: $cmd"
+        tg_log_error "$(_tg_cmd_install_hint "$cmd")"
         return "$TG_EXIT_DEPENDENCY"
     fi
+}
+
+# How to get a missing command, named by its package on common distros.
+_tg_cmd_install_hint() {
+    case "$1" in
+        sqlite3)
+            printf 'Install it: sudo apt install sqlite3  (Fedora/Arch/Alpine: package "sqlite"), or re-run install.sh' ;;
+        psql)
+            printf 'Install it: sudo apt install postgresql-client  (Fedora/Arch: "postgresql")' ;;
+        notify-send)
+            printf 'Install it: sudo apt install libnotify-bin  (Fedora/Arch: "libnotify")' ;;
+        *)
+            printf 'Install the "%s" package with your system package manager.' "$1" ;;
+    esac
 }
 
 tg_print_hr() {

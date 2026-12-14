@@ -44,7 +44,71 @@ TG_LOG_LEVEL="info"
 EOF
 }
 
+# Command that installs the sqlite3 CLI with this system's package manager.
+sqlite_install_cmd() {
+    if command -v apt-get >/dev/null 2>&1; then
+        echo "apt-get install -y sqlite3 || { apt-get update && apt-get install -y sqlite3; }"
+    elif command -v dnf >/dev/null 2>&1; then
+        echo "dnf install -y sqlite"
+    elif command -v pacman >/dev/null 2>&1; then
+        echo "pacman -S --needed --noconfirm sqlite"
+    elif command -v zypper >/dev/null 2>&1; then
+        echo "zypper --non-interactive install sqlite3"
+    elif command -v apk >/dev/null 2>&1; then
+        echo "apk add sqlite"
+    fi
+}
+
+# Without PostgreSQL every feature runs on SQLite, which needs the sqlite3
+# command. Install it when it is missing so the app works with no setup.
+#   TG_INSTALL_DEPS=yes  install without asking    TG_INSTALL_DEPS=no  never install
+# With neither, ask when run from a terminal; scripts and CI are never sent to sudo.
+ensure_sqlite() {
+    command -v sqlite3 >/dev/null 2>&1 && return 0
+
+    local cmd answer="${TG_INSTALL_DEPS:-}"
+    cmd="$(sqlite_install_cmd)"
+    if [[ -z "$cmd" ]]; then
+        echo "WARNING: sqlite3 is not installed and no known package manager was found."
+        echo "         Install SQLite's command-line tool (sqlite3) to store your data."
+        return 0
+    fi
+
+    local sudo=""
+    if (( EUID != 0 )); then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "WARNING: sqlite3 is not installed. As root, run: $cmd"
+            return 0
+        fi
+        sudo="sudo"
+    fi
+    # What to show the user: the plain install command, without the apt retry.
+    local shown="${sudo:+sudo }${cmd%% ||*}"
+
+    if [[ -z "$answer" && -t 0 ]]; then
+        read -r -p "sqlite3 is needed to store your data. Install it now ($shown)? [Y/n] " answer
+        [[ -z "$answer" || "$answer" == [Yy]* ]] && answer="yes"
+    fi
+    if [[ "$answer" != "yes" ]]; then
+        echo "WARNING: sqlite3 is not installed; tg cannot store data until it is."
+        echo "         Install it with: $shown"
+        return 0
+    fi
+
+    echo "Installing sqlite3..."
+    local -a run=(sh -c "$cmd")
+    [[ -n "$sudo" ]] && run=(sudo "${run[@]}")
+    if "${run[@]}" && command -v sqlite3 >/dev/null 2>&1; then
+        echo "Installed sqlite3 $(sqlite3 --version | cut -d' ' -f1)."
+    else
+        echo "WARNING: installing sqlite3 failed. Install it with: $shown"
+    fi
+    return 0
+}
+
 main() {
+    ensure_sqlite
+
     mkdir -p "$BIN_DIR" "$DATA_DIR" "$CONFIG_DIR" "$SYSTEMD_USER_DIR" "$(dirname "$APP_DIR")"
     chmod 700 "$CONFIG_DIR"
 
