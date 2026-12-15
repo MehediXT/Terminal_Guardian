@@ -35,6 +35,7 @@ Subcommands:
   reopen     Reopen a completed or cancelled task
   delete     Delete a task
   overdue    List active overdue tasks
+  search     Find tasks by words in the title or description
 
 Run "tg task <subcommand> --help" for subcommand options.
 EOF
@@ -61,6 +62,17 @@ _tg_task_require_opt_arg() {
     fi
 }
 
+# Make % and _ in user text match themselves in LIKE/ILIKE (escape char: \).
+_tg_task_like_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//%/\\%}"
+    s="${s//_/\\_}"
+    printf '%s' "$s"
+}
+
+# search_query holds one or more terms separated by \x1f; a task matches
+# when every term appears in its title or description.
 _tg_task_query_table() {
     local status_filter="$1"
     local priority_filter="$2"
@@ -89,9 +101,14 @@ _tg_task_query_table() {
             where_parts+=("LOWER(COALESCE(c.name, '')) = LOWER($(tg_sqlite_quote "$category_filter"))")
         fi
         if [[ -n "$search_query" ]]; then
-            local q_sq
-            q_sq="$(tg_sqlite_quote "$search_query")"
-            where_parts+=("(LOWER(t.title) LIKE '%' || LOWER(${q_sq}) || '%' OR LOWER(COALESCE(t.description, '')) LIKE '%' || LOWER(${q_sq}) || '%')")
+            local -a terms=()
+            local term q_sq
+            IFS=$'\x1f' read -r -a terms <<< "$search_query"
+            for term in "${terms[@]}"; do
+                [[ -n "$term" ]] || continue
+                q_sq="$(tg_sqlite_quote "$(_tg_task_like_escape "$term")")"
+                where_parts+=("(LOWER(t.title) LIKE '%' || LOWER(${q_sq}) || '%' ESCAPE '\\' OR LOWER(COALESCE(t.description, '')) LIKE '%' || LOWER(${q_sq}) || '%' ESCAPE '\\')")
+            done
         fi
         case "$date_mode" in
             today)
@@ -139,6 +156,16 @@ _tg_task_query_table() {
         return 0
     fi
 
+    local pg_search="" term
+    if [[ -n "$search_query" ]]; then
+        local -a pg_terms=()
+        IFS=$'\x1f' read -r -a pg_terms <<< "$search_query"
+        for term in "${pg_terms[@]}"; do
+            pg_search+="$(_tg_task_like_escape "$term")"$'\x1f'
+        done
+        pg_search="${pg_search%$'\x1f'}"
+    fi
+
     local extra_where=""
     case "$date_mode" in
         today)
@@ -175,8 +202,15 @@ _tg_task_query_table() {
                 AND (:'category_filter' = '' OR LOWER(c.name) = LOWER(:'category_filter'))
                 AND (
                     :'search_query' = ''
-                    OR t.title ILIKE '%' || :'search_query' || '%'
-                    OR COALESCE(t.description, '') ILIKE '%' || :'search_query' || '%'
+                    OR NOT EXISTS (
+                        SELECT 1
+                        FROM unnest(string_to_array(:'search_query', chr(31))) AS w(term)
+                        WHERE w.term <> ''
+                          AND NOT (
+                              t.title ILIKE '%' || w.term || '%'
+                              OR COALESCE(t.description, '') ILIKE '%' || w.term || '%'
+                          )
+                    )
                 )
                 $extra_where
             ORDER BY $order_clause
@@ -187,7 +221,7 @@ _tg_task_query_table() {
             -v priority_filter="$priority_filter" \
             -v category_filter="$category_filter" \
             -v include_all="$include_all" \
-            -v search_query="$search_query" \
+            -v search_query="$pg_search" \
             -v limit_val="$limit_val"
     )" || return $?
 
@@ -998,6 +1032,82 @@ EOF
     printf 'Deleted task #%s: %s\n' "$task_id" "$existing_title"
 }
 
+tg_task_search() {
+    local -a terms=()
+    local include_all="true"
+    local limit_val="100"
+    local word
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                cat <<'EOF'
+Usage: tg task search <words...> [options]
+
+Find tasks whose title or description contains every word, in any order,
+ignoring case. Completed and cancelled tasks are included. Quote words to
+match them as one phrase, e.g. tg task search "lab report".
+
+Options:
+      --active              Only pending and in-progress tasks
+      --limit <n>           Maximum rows to show (default: 100)
+EOF
+                return "$TG_EXIT_OK"
+                ;;
+            --active)
+                include_all="false"
+                shift
+                ;;
+            --limit)
+                _tg_task_require_opt_arg "$1" "$#" || return $?
+                limit_val="$2"
+                shift 2
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                tg_log_error "Unknown option for task search: $1"
+                return "$TG_EXIT_USAGE"
+                ;;
+            *)
+                word="$(tg_trim "$1")"
+                [[ -n "$word" ]] && terms+=("$word")
+                shift
+                ;;
+        esac
+    done
+    for word in "$@"; do
+        word="$(tg_trim "$word")"
+        [[ -n "$word" ]] && terms+=("$word")
+    done
+
+    if (( ${#terms[@]} == 0 )); then
+        tg_log_error "Nothing to search for. Usage: tg task search <words...>"
+        return "$TG_EXIT_USAGE"
+    fi
+    tg_validate_positive_int "$limit_val" "limit" || return $?
+
+    local joined
+    joined="$(IFS=$'\x1f'; printf '%s' "${terms[*]}")"
+
+    # Open tasks first, since those are usually what you are looking for.
+    _tg_task_query_table \
+        "" "" "" "$include_all" "$joined" "$limit_val" "" \
+        "
+        CASE WHEN t.status IN ('pending', 'in_progress') THEN 0 ELSE 1 END ASC,
+        CASE t.priority
+            WHEN 'critical' THEN 1
+            WHEN 'high' THEN 2
+            WHEN 'medium' THEN 3
+            ELSE 4
+        END ASC,
+        t.deadline ASC NULLS LAST,
+        t.id ASC
+        "
+}
+
 tg_task_cmd() {
     local subcmd="${1:-list}"
     shift || true
@@ -1016,6 +1126,7 @@ tg_task_cmd() {
         reopen)   tg_task_reopen "$@" ;;
         delete|rm) tg_task_delete "$@" ;;
         overdue)  tg_task_overdue "$@" ;;
+        search)   tg_task_search "$@" ;;
         *)
             tg_log_error "Unknown task subcommand: $subcmd"
             tg_task_usage >&2
