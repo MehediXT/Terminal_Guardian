@@ -177,3 +177,60 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"Focused:"* ]]
 }
+
+@test "tg task search matches every word in any order, ignoring case" {
+    "$TG_BIN" task add "Finish OS lab report" >/dev/null
+    "$TG_BIN" task add "Lab quiz" >/dev/null
+    "$TG_BIN" task add "Buy groceries" -d "milk and eggs" >/dev/null
+
+    run "$TG_BIN" task search REPORT lab
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Finish OS lab report"* ]]
+    [[ "$output" != *"Lab quiz"* ]]
+
+    run "$TG_BIN" task search milk
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Buy groceries"* ]]
+
+    # Quoted words are one phrase, so the order matters there.
+    run "$TG_BIN" task search "report lab"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No matching tasks."* ]]
+}
+
+@test "tg task search includes completed tasks unless --active" {
+    "$TG_BIN" task add "Old essay" >/dev/null
+    "$TG_BIN" task complete 1 >/dev/null
+
+    run "$TG_BIN" task search essay
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Old essay"* ]]
+    [[ "$output" == *"completed"* ]]
+
+    run "$TG_BIN" task search essay --active
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No matching tasks."* ]]
+}
+
+@test "task search and list --search treat % and _ literally" {
+    "$TG_BIN" task add "Raise score by 50%" >/dev/null
+    "$TG_BIN" task add "Raise score by 500" >/dev/null
+    "$TG_BIN" task add "rename my_file" >/dev/null
+    "$TG_BIN" task add "rename myxfile" >/dev/null
+
+    run "$TG_BIN" task search "50%"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"by 50%"* ]]
+    [[ "$output" != *"by 500"* ]]
+
+    run "$TG_BIN" task list --search my_file
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"my_file"* ]]
+    [[ "$output" != *"myxfile"* ]]
+}
+
+@test "tg task search without words is a usage error" {
+    run "$TG_BIN" task search
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Nothing to search for"* ]]
+}

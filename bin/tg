@@ -41,7 +41,7 @@ Options:
 
 Commands:
   dashboard             Launch the interactive dashboard (default)
-  task                  Manage tasks (add, list, today, show, update, start, complete, reopen, delete, overdue)
+  task                  Manage tasks (add, list, search, today, show, update, start, complete, reopen, delete, overdue)
   category              Manage task categories (list, add, delete)
   focus                 Focus sessions (start, status, watch, pause, resume, stop, history)
   reminder              Task reminders (add, list, delete, check)
