@@ -334,9 +334,52 @@ _tg_ui_get_terminal_size() {
         [[ "${TG_UI_ROWS:-}" =~ ^[0-9]+$ ]] && out_rows="$TG_UI_ROWS"
     fi
 
-    (( out_cols < 80 )) && out_cols=80
-    (( out_rows < 22 )) && out_rows=22
+    # Remember the real size; the layout itself never goes below the minimum.
+    _UI_TERM_ROWS="$out_rows"
+    _UI_TERM_COLS="$out_cols"
+    (( out_cols < _UI_MIN_COLS )) && out_cols=$_UI_MIN_COLS
+    (( out_rows < _UI_MIN_ROWS )) && out_rows=$_UI_MIN_ROWS
     return 0
+}
+
+# Smallest terminal the dashboard layout fits in.
+_UI_MIN_COLS=80
+_UI_MIN_ROWS=22
+_UI_TERM_ROWS=0
+_UI_TERM_COLS=0
+
+# Drawn instead of the dashboard when the terminal is smaller than the
+# minimum: an 80x22 frame in a smaller window wraps into an unreadable mess.
+#   _tg_ui_render_too_small <rows> <cols>
+_tg_ui_render_too_small() {
+    local rows="$1" cols="$2"
+    local -a notice=(
+        "${_UI_YELLOW}Terminal too small${_UI_RST}"
+        "need ${_UI_MIN_COLS}x${_UI_MIN_ROWS}, now ${cols}x${rows}"
+        "${_UI_DIM}Enlarge the window, or press Q to quit${_UI_RST}"
+    )
+    local top=$(( (rows - ${#notice[@]}) / 2 )) i line plain pad spaces
+    (( top < 0 )) && top=0
+    _UI_FRAME="${_UI_FRAME_PREFIX:-}"
+    for (( i = 0; i < top; i++ )); do _UI_FRAME+=$'\033[K\n'; done
+    for (( i = 0; i < ${#notice[@]} && top + i < rows; i++ )); do
+        line="${notice[i]}"
+        plain="$line"
+        while [[ "$plain" =~ $'\033'\[[0-9\;]*m ]]; do
+            plain="${plain//"${BASH_REMATCH[0]}"/}"
+        done
+        if (( ${#plain} > cols )); then
+            _tg_ui_truncv line "$plain" "$cols"
+            plain="$line"
+        fi
+        pad=$(( (cols - ${#plain}) / 2 ))
+        printf -v spaces '%*s' "$pad" ''
+        _UI_FRAME+="${spaces}${line}"$'\033[K'
+        # No newline after the last row, or the terminal would scroll.
+        (( i < ${#notice[@]} - 1 && top + i + 1 < rows )) && _UI_FRAME+=$'\n'
+    done
+    printf '%s%s' "$_UI_FRAME" "${_UI_FRAME_SUFFIX:-}"
+    _UI_FRAME=""
 }
 
 # ---------------------------------------------------------------------------
@@ -1873,6 +1916,12 @@ _tg_ui_render_screen() {
 
     local rows cols
     _tg_ui_get_terminal_size rows cols
+    # On a real terminal that is too small, say so instead of drawing a frame
+    # that wraps. Piped output (tg dashboard --once | ...) keeps the full frame.
+    if [[ -t 1 ]] && (( _UI_TERM_COLS < _UI_MIN_COLS || _UI_TERM_ROWS < _UI_MIN_ROWS )); then
+        _tg_ui_render_too_small "$_UI_TERM_ROWS" "$_UI_TERM_COLS"
+        return 0
+    fi
 
     # Chrome: top border, tab bar, title separator, bottom border, status bar.
     local body_rows=$(( rows - 5 ))
