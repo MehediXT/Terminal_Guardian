@@ -185,7 +185,10 @@ tg diary search exam                 # find days that mention "exam"
 tg diary stats --days 30             # average mood, good/bad days, streak, 14-day trend
 tg diary export -o ~/diary.md        # everything in one Markdown file (default: ~/Documents)
 tg diary delete 2026-12-01           # asks first (--yes to skip)
+tg diary remind 22:00                # evening reminder if today is still empty (off: tg diary remind off)
 ```
+
+**Evening reminder.** `tg diary remind 22:00` saves `TG_DIARY_REMIND_AT` in your config. After that time, if today's page has no text yet, you get one desktop notification per day ("Time for your diary"). It is checked by the background alerts timer (`tg alerts enable`, every 5 minutes) and every 30 seconds while the dashboard is open, where the status bar also says "press w".
 
 On the Diary screen (`8`), the left side lists your days with their mood dots and the right side shows the selected page. The top shows the last 30 days: average mood, how many great/good/okay/bad/awful days, a 14-day mood trend and your writing streak. Today appears at the top as "not written yet" until you write it.
 
@@ -308,6 +311,7 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 | `TG_LONG_BREAK_MINUTES` / `TG_LONG_BREAK_EVERY` | `20` / `4` | Long break length, and after how many completed sessions |
 | `TG_AUTO_BREAK` | `true` | Start the break timer automatically after a session |
 | `TG_FOCUS_PRESETS` | `quick:15 pomodoro:25 deep:50 long:90` | Focus presets; add your own, e.g. `exam:120` |
+| `TG_DIARY_REMIND_AT` | empty (off) | Diary reminder time, `HH:MM` (24-hour); set with `tg diary remind 22:00` |
 | `TG_SOUND_ENABLED` / `TG_SOUND_FILE` | `true` / system sound | Sound when a session or break ends (`pw-play`, `paplay` or the terminal bell) |
 | `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
 | `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
