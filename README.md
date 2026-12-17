@@ -127,6 +127,8 @@ Run `tg --help` or `tg <command> --help` for every option.
 
 A full-screen, keyboard-driven TUI with ten screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
 
+Task titles and diary pages can be written in any language and contain emoji: the dashboard measures how many columns each character takes on screen (emoji and Chinese/Japanese/Korean characters take two, Bangla and Hindi vowel signs take none), so borders and columns stay lined up.
+
 ### Tasks and categories (`tg task`, `tg category`)
 
 `add`, `list`, `today`, `show`, `update`, `start`, `complete`, `reopen`, `delete`, `overdue`. Each task has a priority (`low` … `critical`), an optional category, an estimate and a deadline. Deadlines accept `2026-12-01` (end of that day), `2026-12-01T18:00`, `"today 17:00"`, `tomorrow`, `+2h` or `+3d`.
