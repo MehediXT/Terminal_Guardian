@@ -153,14 +153,21 @@ tg_db_pg_probe() {
     command -v psql >/dev/null 2>&1 || return 1
     _tg_db_refresh_env
 
+    # A brand-new database has no schema_migrations table yet. PostgreSQL
+    # rejects any statement that names a missing table, even inside a CASE
+    # branch that never runs, so check for the table first (psql \if) and read
+    # it only when it exists. Otherwise a fresh database looked "unreachable"
+    # and could never be migrated.
     local out
     out="$(
-        PGCONNECT_TIMEOUT=2 _tg_db_pg_exec -v ON_ERROR_STOP=1 -X -q -t -A -c "
-            SELECT CASE
-                WHEN to_regclass('public.schema_migrations') IS NULL THEN 'ok:'
-                ELSE 'ok:' || COALESCE((SELECT string_agg(version, ',' ORDER BY version) FROM schema_migrations), '')
-            END;
-        " </dev/null 2>/dev/null
+        PGCONNECT_TIMEOUT=2 _tg_db_pg_exec -v ON_ERROR_STOP=1 -X -q -t -A -f - 2>/dev/null <<'SQL'
+SELECT to_regclass('public.schema_migrations') IS NOT NULL AS tg_has_migrations \gset
+\if :tg_has_migrations
+SELECT 'ok:' || COALESCE(string_agg(version, ',' ORDER BY version), '') FROM schema_migrations;
+\else
+SELECT 'ok:';
+\endif
+SQL
     )" || return 1
     out="$(tg_trim "$out")"
     [[ "$out" == ok:* ]] || out="ok:"
