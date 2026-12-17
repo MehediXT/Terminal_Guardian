@@ -15,16 +15,19 @@ help:
 
 lint:
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck -x bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash; \
+		shellcheck -x bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash && \
+		shellcheck -s bash completions/tg.bash; \
 	else \
 		echo "shellcheck is not installed; skipping lint." >&2; \
 		exit 1; \
 	fi
 
 syntax:
-	@for f in bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash; do \
+	@for f in bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash completions/tg.bash; do \
 		bash -n "$$f" || exit 1; \
-	done; echo "All scripts parse cleanly."
+	done; \
+	if command -v zsh >/dev/null 2>&1; then zsh -n completions/_tg || exit 1; fi; \
+	echo "All scripts parse cleanly."
 
 test:
 	@if command -v bats >/dev/null 2>&1; then \
