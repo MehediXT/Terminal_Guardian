@@ -151,6 +151,10 @@ tg_alerts_check() {
 
     tg_reminders_check_due || tg_log_warn "Reminder check failed."
 
+    if declare -F tg_diary_remind_check >/dev/null 2>&1 && tg_diary_remind_check; then
+        printf "Diary reminder sent: today's page is still empty.\n"
+    fi
+
     if declare -F tg_break_check >/dev/null 2>&1 && tg_break_check; then
         printf 'Break is over.\n'
     fi

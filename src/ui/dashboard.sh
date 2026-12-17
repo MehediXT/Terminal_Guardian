@@ -3450,7 +3450,7 @@ EOF
     local show_all_tasks="false"
     local search_query=""
     local _UI_AI_LAST_REPLY=""
-    local tick_counter=0 backend_ticks=0
+    local tick_counter=0 backend_ticks=0 diary_ticks=25
     local quit_requested="false"
     local key=""
     local -a view_cycle=(1 2 3 4 5 6 7 8 A)
@@ -3495,6 +3495,14 @@ EOF
         case "$key" in
             TICK)
                 _tg_ui_collect_system_metrics
+                diary_ticks=$(( diary_ticks + 1 ))
+                if (( diary_ticks >= 30 )); then
+                    diary_ticks=0
+                    if [[ "$_DB_ONLINE" == "true" ]] && declare -F tg_diary_remind_check >/dev/null 2>&1 \
+                        && tg_diary_remind_check 2>/dev/null; then
+                        _UI_STATUS_MSG="It's ${TG_DIARY_REMIND_AT}: time to write today's diary. Press w."
+                    fi
+                fi
                 tick_counter=$(( tick_counter + 1 ))
                 backend_ticks=$(( backend_ticks + 1 ))
                 if (( tick_counter >= 5 )); then
