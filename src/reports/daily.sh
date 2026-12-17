@@ -39,6 +39,54 @@ _tg_report_section() {
     printf '\n%s%s%s\n' "$C_BOLD" "$1" "$C_RST"
 }
 
+# Color for a 1-10 diary mood in CLI output.
+_tg_report_mood_color() {
+    local -n _rmc_out=$1
+    _rmc_out="$C_GREEN"
+    (( ${2:-0} <= 6 )) && _rmc_out="$C_YELLOW"
+    (( ${2:-0} <= 4 )) && _rmc_out="$C_RED"
+    return 0
+}
+
+# "Diary" section of the daily report: the day's mood and first line.
+_tg_report_diary_section() {
+    local day="$1"
+    declare -F tg_diary_get >/dev/null 2>&1 || return 0
+    _tg_report_section "Diary"
+    local row _d mood body _u
+    row="$(tg_diary_get "$day" 2>/dev/null)" || row=""
+    if [[ -z "$row" ]]; then
+        printf "  %sNo diary entry for this day. Write one: tg diary write %s%s\n" "$C_DIM" "$day" "$C_RST"
+        return 0
+    fi
+    IFS=$'\x1f' read -r _d mood body _u <<< "$row"
+    if [[ -n "$mood" ]]; then
+        local dots label col
+        tg_diary_mood_dots dots "$mood"
+        tg_diary_mood_label label "$mood"
+        _tg_report_mood_color col "$mood"
+        printf '  Mood             : %s%s %s/10 (%s)%s\n' "$col" "$dots" "$mood" "$label" "$C_RST"
+    else
+        printf '  Mood             : %snot set (tg diary mood N --date %s)%s\n' "$C_DIM" "$day" "$C_RST"
+    fi
+    if [[ -n "$body" ]]; then
+        local first="${body%%"$TG_DIARY_NL"*}" lines=1 rest="$body"
+        while [[ "$rest" == *"$TG_DIARY_NL"* ]]; do
+            rest="${rest#*"$TG_DIARY_NL"}"
+            lines=$(( lines + 1 ))
+        done
+        (( ${#first} > 70 )) && first="${first:0:69}…"
+        printf '  Page             : %s' "$first"
+        if (( lines > 1 )); then
+            local more_word="lines"
+            (( lines == 2 )) && more_word="line"
+            printf ' %s(+%d more %s: tg diary show %s)%s' "$C_DIM" $(( lines - 1 )) "$more_word" "$day" "$C_RST"
+        fi
+        printf '\n'
+    fi
+    return 0
+}
+
 tg_report_daily() {
     _REPORT_KIND="daily"
     local rc=0
@@ -127,6 +175,8 @@ tg_report_daily() {
         local pct=$(( f_secs * 100 / (goal_min * 60) ))
         printf '  Daily goal       : %s %d%% of %s\n' "$(tg_bar "$pct" 20)" "$(( pct > 100 ? 100 : pct ))" "$(tg_format_duration $(( goal_min * 60 )))"
     fi
+
+    _tg_report_diary_section "$day"
 
     _tg_report_section "System"
     printf '  Alerts           : %s (%s critical)\n' "${al_n:-0}" "${al_crit:-0}"

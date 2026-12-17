@@ -202,6 +202,8 @@ tg_route_command() {
             tg_ai_cmd "$@"
             ;;
         report|reports)
+            tg_load_module "productivity/calendar.sh"
+            tg_load_module "productivity/diary.sh"
             tg_load_module "reports/daily.sh"
             tg_load_module "reports/weekly.sh"
             tg_report_cmd "$@"
