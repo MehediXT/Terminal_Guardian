@@ -86,7 +86,9 @@ cp .env.example ~/.config/terminal-guardian/.env && chmod 600 ~/.config/terminal
 tg db check && tg db migrate
 ```
 
-In `auto` mode, tasks created offline in SQLite are synced to PostgreSQL automatically when it is back (`tg db sync` forces it).
+`tg db migrate` creates every table in the new, empty database (it applies all files in `database/migrations/` and remembers which ones ran). Later versions add their tables automatically the next time `tg` connects.
+
+In `auto` mode, tasks, focus sessions and diary entries created offline in SQLite are synced to PostgreSQL automatically when it is back (`tg db sync` forces it).
 
 ### 4. Optional: background alerts
 
