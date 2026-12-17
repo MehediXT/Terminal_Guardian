@@ -201,7 +201,11 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 
 ### Reports (`tg report`)
 
-`daily` and `weekly` summaries: completed tasks, focus time (with a 7-day chart), categories, alerts and system load.
+`daily` and `weekly` summaries: completed tasks, focus time (with a 7-day chart), categories, alerts, system load and your diary mood.
+
+- `tg report daily` has a **Diary** section with the day's mood (`●●●●●●●●○○ 8/10 (good)`) and the first line of its page.
+- `tg report weekly` adds a **MOOD** column for each day, the week's average mood, how many days you wrote, and your best and hardest day.
+- The Reports screen (`6`) shows today's mood and the 7-day average.
 
 ### Database (`tg db`)
 
