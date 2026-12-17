@@ -34,7 +34,11 @@ tg_report_weekly() {
         SELECT 'A', created_at::date::text, COUNT(*), 0
         FROM alert_events
         WHERE created_at::date BETWEEN :'from_day'::date AND :'to_day'::date
-        GROUP BY 2;
+        GROUP BY 2
+        UNION ALL
+        SELECT 'D', entry_date::text, COALESCE(mood, 0), 0
+        FROM diary_entries
+        WHERE entry_date BETWEEN :'from_day'::date AND :'to_day'::date;
     " "
         SELECT 'T', date(completed_at, 'localtime'), COUNT(*), 0
         FROM tasks
@@ -49,10 +53,14 @@ tg_report_weekly() {
         SELECT 'A', date(created_at, 'localtime'), COUNT(*), 0
         FROM alert_events
         WHERE date(created_at, 'localtime') BETWEEN '${from_day}' AND '${to_day}'
-        GROUP BY 2;
+        GROUP BY 2
+        UNION ALL
+        SELECT 'D', entry_date, COALESCE(mood, 0), 0
+        FROM diary_entries
+        WHERE entry_date BETWEEN '${from_day}' AND '${to_day}';
     " -v from_day="$from_day" -v to_day="$to_day")" || return $?
 
-    local -A done_by=() focus_by=() sessions_by=() alerts_by=()
+    local -A done_by=() focus_by=() sessions_by=() alerts_by=() mood_by=() wrote_by=()
     local kind d v1 v2
     while IFS=$'\x1f' read -r kind d v1 v2; do
         [[ -z "$kind" ]] && continue
@@ -60,14 +68,16 @@ tg_report_weekly() {
             T) done_by["$d"]="$v1" ;;
             F) focus_by["$d"]="$v1"; sessions_by["$d"]="$v2" ;;
             A) alerts_by["$d"]="$v1" ;;
+            D) wrote_by["$d"]=1; (( v1 > 0 )) && mood_by["$d"]="$v1" ;;
         esac
     done <<< "$per_day"
 
     printf '%sWeekly report — %s to %s%s  (%s backend)\n' "$C_BOLD" "$from_day" "$to_day" "$C_RST" "$_TG_RESOLVED_BACKEND"
     tg_print_hr
-    printf '  %-10s %-4s %6s %9s %9s %7s  %s\n' "DATE" "DAY" "TASKS" "FOCUS" "SESSIONS" "ALERTS" "FOCUS CHART"
+    printf '  %-10s %-4s %6s %9s %9s %7s %5s  %s\n' "DATE" "DAY" "TASKS" "FOCUS" "SESSIONS" "ALERTS" "MOOD" "FOCUS CHART"
 
     local i day total_done=0 total_secs=0 total_sessions=0 total_alerts=0 max_secs=1 best_day="" best_secs=0
+    local mood_sum=0 mood_n=0 wrote_n=0 best_mood_day="" best_mood=0 low_mood_day="" low_mood=11
     for (( i = 6; i >= 0; i-- )); do
         day="$(date -d "$to_day -$i days" '+%Y-%m-%d')"
         (( ${focus_by[$day]:-0} > max_secs )) && max_secs="${focus_by[$day]}"
@@ -78,16 +88,37 @@ tg_report_weekly() {
         total_done=$(( total_done + dn )); total_secs=$(( total_secs + fs ))
         total_sessions=$(( total_sessions + sn )); total_alerts=$(( total_alerts + an ))
         if (( fs > best_secs )); then best_secs="$fs"; best_day="$day"; fi
+        local md="${mood_by[$day]:-}" mtxt="-" mcol=""
+        [[ -n "${wrote_by[$day]:-}" ]] && wrote_n=$(( wrote_n + 1 ))
+        if [[ -n "$md" ]]; then
+            mood_sum=$(( mood_sum + md )); mood_n=$(( mood_n + 1 ))
+            (( md > best_mood )) && { best_mood=$md; best_mood_day="$day"; }
+            (( md < low_mood )) && { low_mood=$md; low_mood_day="$day"; }
+            mtxt="$md"
+            mcol="$C_GREEN"
+            (( md <= 6 )) && mcol="$C_YELLOW"
+            (( md <= 4 )) && mcol="$C_RED"
+        fi
         local bar_len=$(( fs * 24 / max_secs )) bar="" j
         for (( j = 0; j < bar_len; j++ )); do bar+="█"; done
-        printf '  %-10s %-4s %6s %9s %9s %7s  %s%s%s\n' "$day" "$(date -d "$day" '+%a')" "$dn" \
-            "$(tg_format_duration "$fs")" "$sn" "$an" "$C_GREEN" "$bar" "$C_RST"
+        printf '  %-10s %-4s %6s %9s %9s %7s %s%5s%s  %s%s%s\n' "$day" "$(date -d "$day" '+%a')" "$dn" \
+            "$(tg_format_duration "$fs")" "$sn" "$an" "$mcol" "$mtxt" "$C_RST" "$C_GREEN" "$bar" "$C_RST"
     done
     tg_print_hr
     printf '  %-15s %6s %9s %9s %7s\n' "Total" "$total_done" "$(tg_format_duration "$total_secs")" "$total_sessions" "$total_alerts"
     printf '  Daily average  : %s focused, %s task(s) completed\n' \
         "$(tg_format_duration $(( total_secs / 7 )))" "$(awk -v n="$total_done" 'BEGIN { printf "%.1f", n / 7 }')"
     [[ -n "$best_day" ]] && printf '  Most focused   : %s (%s)\n' "$(date -d "$best_day" '+%A %d %b')" "$(tg_format_duration "$best_secs")"
+    if (( mood_n > 0 )); then
+        local avg10=$(( (mood_sum * 10 + mood_n / 2) / mood_n )) avg_label=""
+        declare -F tg_diary_mood_label >/dev/null 2>&1 && tg_diary_mood_label avg_label $(( (avg10 + 5) / 10 ))
+        printf '  Average mood   : %d.%d / 10%s over %d rated day(s); diary written %d of 7 days\n' \
+            $(( avg10 / 10 )) $(( avg10 % 10 )) "${avg_label:+ (${avg_label})}" "$mood_n" "$wrote_n"
+        printf '  Best day       : %s (%d/10)\n' "$(date -d "$best_mood_day" '+%A %d %b')" "$best_mood"
+        (( mood_n > 1 && low_mood < best_mood )) && printf '  Hardest day    : %s (%d/10)\n' "$(date -d "$low_mood_day" '+%A %d %b')" "$low_mood"
+    else
+        printf "  Average mood   : %sno moods this week (tg diary mood N)%s\n" "$C_DIM" "$C_RST"
+    fi
 
     local cats
     cats="$(tg_db_select "
