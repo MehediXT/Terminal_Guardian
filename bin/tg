@@ -190,6 +190,8 @@ tg_route_command() {
             tg_load_module "alerts/notifications.sh"
             tg_load_module "productivity/focus.sh"
             tg_load_module "productivity/reminders.sh"
+            tg_load_module "productivity/calendar.sh"
+            tg_load_module "productivity/diary.sh"
             tg_load_module "alerts/checker.sh"
             tg_alerts_cmd "$@"
             ;;
