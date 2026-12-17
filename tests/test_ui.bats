@@ -90,7 +90,9 @@ print(w)
         for t in "abc" "│●▸" "😊x" "日本" "❤️" "👍🏽" "ভালো" "a͡b"; do
             _tg_ui_widthv w "$t"; printf "%s=%s\n" "$t" "$w"
         done
-        _tg_ui_truncv cut "😊😊😊😊" 4; _tg_ui_widthv cw "$cut"; printf "cut=%s:%s\n" "$cut" "$cw"' _ "$PROJECT_ROOT"
+        _tg_ui_truncv cut "😊😊😊😊" 4; _tg_ui_widthv cw "$cut"; printf "cut=%s:%s\n" "$cut" "$cw"
+        _tg_ui_truncv cjk "日本語のタスク" 6; _tg_ui_widthv cjkw "$cjk"; printf "cjk=%s:%s\n" "$cjk" "$cjkw"
+        _tg_ui_truncv bn "উন্নতি করছি" 5; _tg_ui_widthv bnw "$bn"; printf "bn=%s:%s\n" "$bn" "$bnw"' _ "$PROJECT_ROOT"
     [ "$status" -eq 0 ]
     [[ "$output" == *"abc=3"* ]]
     [[ "$output" == *"│●▸=3"* ]]
@@ -101,6 +103,8 @@ print(w)
     [[ "$output" == *"ভালো=4"* ]]
     [[ "$output" == *"a͡b=2"* ]]
     [[ "$output" == *"cut=😊… :4"* ]]
+    [[ "$output" == *"cjk=日本… :6"* ]]
+    [[ "$output" == *"bn=উন্নত…:5"* ]]
 }
 
 @test "dashboard draws rounded frame, tab bar, panel titles and status bar" {
