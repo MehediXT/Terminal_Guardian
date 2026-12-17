@@ -48,7 +48,7 @@ check-deps:
 			echo "[MISSING] $$cmd"; \
 		fi; \
 	done
-	@for cmd in shellcheck bats ollama; do \
+	@for cmd in shellcheck bats ollama python3 zsh; do \
 		if command -v "$$cmd" >/dev/null 2>&1; then \
 			echo "[OPTIONAL OK] $$cmd -> $$(command -v "$$cmd")"; \
 		else \
