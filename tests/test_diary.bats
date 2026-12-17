@@ -160,3 +160,61 @@ teardown() { tg_test_teardown; }
         fi
     done
 }
+
+@test "diary remind sets, shows and turns off the reminder time" {
+    run "$TG_BIN" diary remind
+    [[ "$output" == *"off"* ]]
+    run "$TG_BIN" diary remind 9:30
+    [ "$status" -eq 0 ]
+    grep -qx 'TG_DIARY_REMIND_AT="09:30"' "$TG_CONFIG_DIR/config"
+    run "$TG_BIN" diary remind
+    [[ "$output" == *"every day at 09:30"* ]]
+    run "$TG_BIN" diary remind 24:00
+    [ "$status" -ne 0 ]
+    run "$TG_BIN" diary remind 7pm
+    [ "$status" -ne 0 ]
+    run "$TG_BIN" diary remind off
+    [ "$status" -eq 0 ]
+    grep -qx 'TG_DIARY_REMIND_AT=""' "$TG_CONFIG_DIR/config"
+}
+
+_remind_check() {
+    run env TG_DIARY_REMIND_AT="${1}" bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module alerts/notifications.sh
+        tg_load_module productivity/calendar.sh; tg_load_module productivity/diary.sh
+        if tg_diary_remind_check "$2"; then echo SENT; else echo QUIET; fi' _ "$TG_BIN" "${2:-}"
+}
+
+@test "diary reminder waits for its time and fires once a day" {
+    _remind_check 22:00 21:59
+    [ "$output" = "QUIET" ]
+    _remind_check 22:00 22:00
+    [ "$output" = "SENT" ]
+    _remind_check 22:00 23:30
+    [ "$output" = "QUIET" ]
+    [ "$(cat "$TG_STATE_DIR/diary_reminded")" = "$(date +%F)" ]
+}
+
+@test "diary reminder stays quiet once today has text, or when off" {
+    _remind_check "" 23:00
+    [ "$output" = "QUIET" ]
+    _remind_check "bad" 23:00
+    [ "${lines[${#lines[@]}-1]}" = "QUIET" ]
+    [[ "$output" == *"expected HH:MM"* ]]
+    "$TG_BIN" diary mood 6 >/dev/null
+    _remind_check 22:00 23:00
+    [ "$output" = "SENT" ]
+    rm -f "$TG_STATE_DIR/diary_reminded"
+    "$TG_BIN" diary add "wrote my page" >/dev/null
+    _remind_check 22:00 23:00
+    [ "$output" = "QUIET" ]
+}
+
+@test "the alerts check sends the diary reminder" {
+    run env TG_DIARY_REMIND_AT=00:00 "$TG_BIN" alerts check
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Diary reminder sent"* ]]
+    run env TG_DIARY_REMIND_AT=00:00 "$TG_BIN" alerts check
+    [[ "$output" != *"Diary reminder sent"* ]]
+}
