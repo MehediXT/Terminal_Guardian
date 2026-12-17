@@ -2,10 +2,11 @@ SHELL := /usr/bin/env bash
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
-.PHONY: help lint syntax test check-deps install uninstall
+.PHONY: help lint syntax test check check-deps install uninstall
 
 help:
 	@echo "Terminal Guardian - Makefile targets"
+	@echo "  make check       Run syntax, lint, and test suite (matches CI)"
 	@echo "  make lint        Run ShellCheck on all bash scripts"
 	@echo "  make syntax      Parse-check all bash scripts with bash -n"
 	@echo "  make test        Run Bats test suite"
@@ -36,6 +37,8 @@ test:
 		echo "bats is not installed; install bats-core to run tests/." >&2; \
 		exit 1; \
 	fi
+
+check: syntax lint test
 
 check-deps:
 	@for cmd in bash sqlite3 psql jq curl notify-send; do \
