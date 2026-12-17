@@ -1,0 +1,175 @@
+#compdef tg
+# Zsh completion for Terminal Guardian (tg).
+#
+# Installed by `make install` to ~/.local/share/zsh/site-functions/_tg. Either
+# add that folder to your fpath before compinit in ~/.zshrc:
+#   fpath=(~/.local/share/zsh/site-functions $fpath)
+# or load it directly (after compinit):
+#   eval "$(tg completion zsh)"
+
+# Dynamic values from tg itself, as "value<TAB>description" lines.
+_tg_dynamic() {
+    local kind=$1 label=$2 line value
+    local -a items
+    for line in "${(@f)$(tg completion "__${kind}" 2>/dev/null)}"; do
+        [[ -z $line ]] && continue
+        value=${line%%$'\t'*}
+        items+=("${value//:/\\:}:${line#*$'\t'}")
+    done
+    (( ${#items} )) && _describe -t "$kind" "$label" items
+}
+
+_tg_tasks()      { _tg_dynamic tasks 'task' }
+_tg_categories() { _tg_dynamic categories 'category' }
+_tg_models()     { _tg_dynamic models 'Ollama model' }
+_tg_presets()    { _tg_dynamic presets 'focus preset' }
+
+_tg() {
+    local curcontext=$curcontext state line
+    local -A opt_args
+    local -a commands
+    commands=(
+        'dashboard:open the full-screen dashboard (default)'
+        'task:add, list, update, complete and delete tasks'
+        'category:manage task categories'
+        'focus:focus sessions, breaks and presets'
+        'reminder:desktop reminders'
+        'system:CPU, memory, disk, network and processes'
+        'alerts:alert rules, checks and the background timer'
+        'ai:local AI assistant (Ollama)'
+        'report:daily and weekly reports'
+        'calendar:month calendar of deadlines'
+        'diary:your daily diary and mood'
+        'db:database check, migrate, sync and status'
+        'help:show help for a command'
+        'completion:print the bash or zsh completion script'
+    )
+
+    _arguments -C \
+        '(-c --config)'{-c,--config}'[config file]:config file:_files' \
+        '(- *)'{-v,--version}'[show version]' \
+        '(- *)'{-h,--help}'[show help]' \
+        '1:command:->command' \
+        '*::argument:->args' && return 0
+
+    case $state in
+        command)
+            _describe -t commands 'tg command' commands
+            return
+            ;;
+    esac
+
+    local cmd=$words[1]
+    local -a subs
+    # Commands without subcommands: only options.
+    case $cmd in
+        calendar|cal)
+            _arguments '(-d --day)'{-d,--day}'[tasks due on one day]:date (YYYY-MM-DD)' \
+                '(-w --week-start)'{-w,--week-start}'[first day of the week]:day:(sun mon sat)' \
+                '1::month:(next prev)'
+            return ;;
+        dashboard|dash)
+            _arguments '--once[draw once and exit]'
+            return ;;
+    esac
+    if (( CURRENT == 2 )); then
+        case $cmd in
+            task) subs=('add:add a task' 'list:list tasks' 'today:tasks due today' 'show:show one task'
+                        'update:change a task' 'start:mark in progress' 'complete:mark done'
+                        'reopen:mark not done' 'delete:delete a task' 'overdue:overdue tasks'
+                        'search:find tasks by words') ;;
+            category) subs=('list:list categories' 'add:add a category' 'delete:delete a category') ;;
+            focus) subs=('start:start a session' 'status:time left' 'watch:live countdown' 'pause:pause'
+                         'resume:resume' 'stop:stop and save' 'history:past sessions' 'break:start a break'
+                         'skip:end the break' 'presets:list presets') ;;
+            reminder|reminders|remind) subs=('add:schedule a reminder' 'list:list reminders'
+                         'delete:delete a reminder' 'check:send due reminders') ;;
+            system|sys) subs=('status:summary' 'cpu:CPU usage' 'memory:RAM and swap' 'disk:disk usage'
+                         'network:network throughput' 'processes:top processes') ;;
+            alerts|alert) subs=('list:alert rules' 'config:thresholds and timer' 'check:run one check'
+                         'history:past alerts' 'ack:acknowledge alerts' 'test:test notification'
+                         'enable:turn on the background timer' 'disable:turn off the background timer') ;;
+            ai) subs=('chat:interactive chat' 'ask:one question' 'plan:plan the rest of today'
+                      'breakdown:split a task into steps' 'review:review your week'
+                      'explain-system:explain system load' 'models:installed models' 'ps:models in RAM'
+                      'load:load a model into RAM' 'unload:free RAM' 'use:set the default model'
+                      'server:start or stop the Ollama server') ;;
+            report|reports) subs=('daily:daily report' 'weekly:weekly report') ;;
+            diary|journal|notes) subs=('write:write a page in your editor' 'add:add a line'
+                      'mood:rate a day 1-10' 'show:read a day' 'list:list entries' 'search:find text'
+                      'stats:mood summary and streak' 'delete:delete a day' 'export:save to Markdown'
+                      'remind:evening reminder time') ;;
+            db) subs=('check:test the connection' 'migrate:create or update tables'
+                      'sync:push offline data to PostgreSQL' 'status:backend and row counts') ;;
+            help) _describe -t commands 'command' commands; return ;;
+            completion) subs=('bash:bash completion script' 'zsh:zsh completion script') ;;
+        esac
+        (( ${#subs} )) && _describe -t subcommands "$cmd subcommand" subs
+        return
+    fi
+
+    local sub=$words[2]
+    # Let _arguments see the subcommand as the command name.
+    shift words
+    (( CURRENT-- ))
+    curcontext="${curcontext%:*:*}:tg-$cmd-$sub:"
+    case "$cmd:$sub" in
+        task:add)
+            _arguments '(-p --priority)'{-p,--priority}'[priority]:priority:(low medium high critical)' \
+                '(-c --category)'{-c,--category}'[category]:category:_tg_categories' \
+                '(-d --deadline)'{-d,--deadline}'[deadline]:deadline (tomorrow, "today 17:00", +2d)' \
+                '--description[description]:text' \
+                '(-e --estimate)'{-e,--estimate}'[estimated minutes]:minutes' '*:title' ;;
+        task:list)
+            _arguments '--all[include done tasks]' '--category[category]:category:_tg_categories' \
+                '--limit[how many]:number' '--priority[priority]:priority:(low medium high critical)' \
+                '--search[text]:text' '--status[status]:status:(pending in_progress completed cancelled)' ;;
+        task:update)
+            _arguments '1:task:_tg_tasks' '--title[new title]:title' \
+                '--priority[priority]:priority:(low medium high critical)' \
+                '--status[status]:status:(pending in_progress completed cancelled)' \
+                '--deadline[deadline]:deadline' '--description[description]:text' \
+                '--estimate[minutes]:minutes' '--category[category]:category:_tg_categories' ;;
+        task:show|task:start|task:complete|task:reopen) _arguments '1:task:_tg_tasks' ;;
+        task:search) _arguments '--active[only pending and in-progress tasks]' '--limit[how many]:number' '*:words' ;;
+        task:delete) _arguments '1:task:_tg_tasks' '(-y --yes)'{-y,--yes}'[do not ask]' ;;
+        category:delete) _arguments '1:category:_tg_categories' '(-y --yes)'{-y,--yes}'[do not ask]' ;;
+        focus:start)
+            _arguments '--task[task to focus on]:task:_tg_tasks' \
+                '(--preset)--minutes[length, 1-600 or 1h30]:minutes' \
+                '(--minutes)--preset[preset]:preset:_tg_presets' '--watch[show a live countdown]' ;;
+        focus:stop) _arguments '--cancel[discard the session]' '--note[note]:text' ;;
+        focus:history) _arguments '--limit[how many]:number' '--task[task]:task:_tg_tasks' ;;
+        focus:break) _arguments '--minutes[length]:minutes' '--long[long break]' ;;
+        reminder:add|reminders:add|remind:add)
+            _arguments '--at[when]:when ("today 17:00", 2026-12-01T18:00)' '--task[task]:task:_tg_tasks' '*:message' ;;
+        reminder:list|reminders:list|remind:list) _arguments '--all[include sent reminders]' ;;
+        system:processes|sys:processes) _arguments '--sort[sort by]:key:(cpu mem)' '--limit[how many]:number' ;;
+        system:*|sys:*) _arguments '--json[JSON output]' '(-i --interval)'{-i,--interval}'[seconds]:seconds' ;;
+        alerts:check|alert:check) _arguments '(-q --quiet)'{-q,--quiet}'[no summary]' ;;
+        alerts:history|alert:history) _arguments '--limit[how many]:number' '--unack[only unacknowledged]' ;;
+        alerts:ack|alert:ack) _arguments '1:alert:(all)' ;;
+        ai:load|ai:unload|ai:use) _arguments '1:model:_tg_models' ;;
+        ai:server) _arguments '1:action:(start stop restart status)' ;;
+        report:*|reports:*) _arguments '(-d --date)'{-d,--date}'[day]:date:(today yesterday)' ;;
+        diary:write|diary:edit)
+            _arguments '(-m --mood)'{-m,--mood}'[mood 1-10]:mood:(1 2 3 4 5 6 7 8 9 10)' \
+                '(-d --date)'{-d,--date}'[day]:date:(today yesterday)' '1::date:(today yesterday)' ;;
+        diary:add)
+            _arguments '(-m --mood)'{-m,--mood}'[mood 1-10]:mood:(1 2 3 4 5 6 7 8 9 10)' \
+                '(-d --date)'{-d,--date}'[day]:date:(today yesterday)' '*:text' ;;
+        diary:mood) _arguments '1:mood:(1 2 3 4 5 6 7 8 9 10)' '(-d --date)'{-d,--date}'[day]:date:(today yesterday)' ;;
+        diary:show) _arguments '1::date:(today yesterday)' ;;
+        diary:delete) _arguments '1:date:(today yesterday)' '(-y --yes)'{-y,--yes}'[do not ask]' ;;
+        diary:list) _arguments '(-n --limit)'{-n,--limit}'[how many]:number' '--month[month]:month (YYYY-MM)' ;;
+        diary:stats) _arguments '(-n --days)'{-n,--days}'[days]:days' ;;
+        diary:export) _arguments '(-o --output)'{-o,--output}'[file]:file:_files' ;;
+        diary:remind) _arguments '1:time:(off 21:00 22:00 23:00)' ;;
+    esac
+}
+
+if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
+    _tg "$@"
+else
+    compdef _tg tg
+fi
