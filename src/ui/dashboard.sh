@@ -1569,7 +1569,11 @@ _tg_ui_q_reports() {
                 COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE date(started_at, 'localtime') = date('now', 'localtime')), 0),
                 COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE datetime(started_at) >= datetime('now', '-7 days')), 0),
                 COALESCE((SELECT COUNT(*) FROM alert_events WHERE acknowledged_at IS NULL), 0),
-                COALESCE((SELECT COUNT(*) FROM reminders WHERE is_sent = 0), 0)
+                COALESCE((SELECT COUNT(*) FROM reminders WHERE is_sent = 0), 0),
+                COALESCE((SELECT CAST(mood AS TEXT) FROM diary_entries WHERE entry_date = date('now', 'localtime')), ''),
+                COALESCE((SELECT CAST(ROUND(AVG(mood) * 10) AS INTEGER) FROM diary_entries
+                          WHERE entry_date > date('now', 'localtime', '-7 days') AND mood IS NOT NULL), -1),
+                COALESCE((SELECT COUNT(*) FROM diary_entries WHERE entry_date > date('now', 'localtime', '-7 days')), 0)
             FROM tasks;
         " -noheader -separator $'\x1f'
     else
@@ -1583,7 +1587,11 @@ SELECT
     COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at::date = CURRENT_DATE), 0),
     COALESCE((SELECT SUM(COALESCE(actual_seconds, 0)) / 60 FROM focus_sessions WHERE started_at >= NOW() - INTERVAL '7 days'), 0),
     (SELECT COUNT(*) FROM alert_events WHERE acknowledged_at IS NULL),
-    (SELECT COUNT(*) FROM reminders WHERE NOT is_sent)
+    (SELECT COUNT(*) FROM reminders WHERE NOT is_sent),
+    COALESCE((SELECT mood::TEXT FROM diary_entries WHERE entry_date = CURRENT_DATE), ''),
+    COALESCE((SELECT ROUND(AVG(mood) * 10)::INTEGER FROM diary_entries
+              WHERE entry_date > CURRENT_DATE - 7 AND mood IS NOT NULL), -1),
+    (SELECT COUNT(*) FROM diary_entries WHERE entry_date > CURRENT_DATE - 7)
 FROM tasks;
 SQL
     fi
@@ -1867,8 +1875,8 @@ _tg_ui_render_subscreen() {
                 out_lines+=("${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
             else
                 _tg_ui_cached "reports" 10 _tg_ui_q_reports
-                local r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem
-                IFS=$'\x1f' read -r r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem <<< "$_UI_CACHE_OUT"
+                local r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem r_mood r_mood_avg r_wrote
+                IFS=$'\x1f' read -r r_pend r_prog r_done r_over r_wk_done r_f_today r_f_week r_unack r_rem r_mood r_mood_avg r_wrote <<< "$_UI_CACHE_OUT"
                 local goal=$(( ${TG_FOCUS_MINUTES:-50} * 4 ))
                 local goal_pct=$(( ${r_f_today:-0} * 100 / goal ))
                 out_lines+=("  Pending tasks           : ${r_pend:-0}")
@@ -1880,6 +1888,20 @@ _tg_ui_render_subscreen() {
                 out_lines+=("  Focus minutes (7 days)  : ${r_f_week:-0} min")
                 out_lines+=("  Unacknowledged alerts   : ${r_unack:-0}")
                 out_lines+=("  Pending reminders       : ${r_rem:-0}")
+                local r_mcol r_mlabel=""
+                if [[ "${r_mood:-}" =~ ^[0-9]+$ ]]; then
+                    _tg_ui_mood_colv r_mcol "$r_mood"
+                    tg_diary_mood_label r_mlabel "$r_mood" 2>/dev/null
+                    out_lines+=("  Mood (today)            : ${r_mcol}${r_mood}/10 ${r_mlabel}${_UI_RST}")
+                else
+                    out_lines+=("  Mood (today)            : ${_UI_DIM}not rated yet (press w to write today's diary)${_UI_RST}")
+                fi
+                if [[ "${r_mood_avg:--1}" =~ ^[0-9]+$ ]]; then
+                    _tg_ui_mood_colv r_mcol $(( (r_mood_avg + 5) / 10 ))
+                    out_lines+=("  Mood (7 days)           : ${r_mcol}avg $(( r_mood_avg / 10 )).$(( r_mood_avg % 10 ))/10${_UI_RST}  ${_UI_DIM}diary written ${r_wrote:-0} of 7 days${_UI_RST}")
+                else
+                    out_lines+=("  Mood (7 days)           : ${_UI_DIM}no moods yet, diary written ${r_wrote:-0} of 7 days${_UI_RST}")
+                fi
                 out_lines+=("")
                 out_lines+=("${_UI_DIM}  Full reports: tg report daily | tg report weekly${_UI_RST}")
             fi
