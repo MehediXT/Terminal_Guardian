@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +15,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-description:
+    name: Pull request description
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [[ ! "$PR_BODY" =~ [^[:space:]] ]]; then
+            echo 'Add a description to the pull request.'
+            exit 1
+          fi
+
   checks:
     name: Syntax, lint and tests
     runs-on: ubuntu-latest
