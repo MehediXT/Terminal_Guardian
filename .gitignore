@@ -29,3 +29,5 @@ tests/tmp/
 terminal_guardian_project_spec.md
 docs
 plan.txt
+CHANGELOG.md
+.env.example
