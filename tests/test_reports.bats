@@ -85,3 +85,15 @@ teardown() { tg_test_teardown; }
     [[ "$output" == *"Mood (today)            : 7/10 good"* ]]
     [[ "$output" == *"avg 7.0/10"*"diary written 1 of 7 days"* ]]
 }
+
+@test "daily and weekly reports handle days with no diary entries" {
+    run "$TG_BIN" report daily --date 2026-01-10
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Daily report"* ]]
+    [[ "$output" == *"No diary entry for this day."* ]]
+
+    run "$TG_BIN" report weekly --date 2026-01-10
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Weekly report"* ]]
+    [[ "$output" == *"no moods this week"* ]]
+}
