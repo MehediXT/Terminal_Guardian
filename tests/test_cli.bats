@@ -10,7 +10,9 @@ teardown() { tg_test_teardown; }
     [ "$status" -eq 0 ]
     [[ "$output" == *"Usage:"* ]]
     [[ "$output" == *"Terminal Guardian"* ]]
-    [[ "$output" == *"reminder"* ]]
+    for cmd in task category focus reminder calendar diary system alerts report ai completion db; do
+        [[ "$output" == *"$cmd"* ]]
+    done
 }
 
 @test "tg --version exits 0 and prints version" {
