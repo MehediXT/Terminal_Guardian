@@ -95,10 +95,10 @@ teardown() { tg_test_teardown; }
 }
 
 @test "diary write saves what the editor wrote" {
-    run env EDITOR="$EDITORS/write" "$TG_BIN" diary write 2026-02-01
+    run env VISUAL="" EDITOR="$EDITORS/write" "$TG_BIN" diary write 2026-02-01 </dev/null
     [ "$status" -eq 0 ]
     [[ "$output" == *"Saved your diary for 2026-02-01"* ]]
-    run env EDITOR="$EDITORS/append" "$TG_BIN" diary write 2026-02-01 --mood 6
+    run env VISUAL="" EDITOR="$EDITORS/append" "$TG_BIN" diary write 2026-02-01 --mood 6 </dev/null
     [ "$status" -eq 0 ]
     run "$TG_BIN" diary show 2026-02-01
     [[ "$output" == *$'first line\nsecond line\nmore'* ]]
@@ -107,12 +107,12 @@ teardown() { tg_test_teardown; }
 
 @test "diary write never wipes a page or saves on editor errors" {
     "$TG_BIN" diary add "keep me" --date 2026-03-01
-    run env EDITOR="$EDITORS/empty" "$TG_BIN" diary write 2026-03-01
+    run env VISUAL="" EDITOR="$EDITORS/empty" "$TG_BIN" diary write 2026-03-01 </dev/null
     [ "$status" -eq 0 ]
     [[ "$output" == *"nothing was changed"* ]]
-    run env EDITOR="$EDITORS/noop" "$TG_BIN" diary write 2026-03-01
+    run env VISUAL="" EDITOR="$EDITORS/noop" "$TG_BIN" diary write 2026-03-01 </dev/null
     [[ "$output" == *"No changes"* ]]
-    run env EDITOR="$EDITORS/fail" "$TG_BIN" diary write 2026-03-01
+    run env VISUAL="" EDITOR="$EDITORS/fail" "$TG_BIN" diary write 2026-03-01 </dev/null
     [ "$status" -ne 0 ]
     run "$TG_BIN" diary show 2026-03-01
     [[ "$output" == *"keep me"* ]]
