@@ -23,6 +23,36 @@ _frame() {
     done
 }
 
+_display_width() {
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c '
+import sys, unicodedata
+s = sys.argv[1]
+w = 0
+prev = False
+for ch in s:
+    cp = ord(ch)
+    if cp == 0xFE0F:
+        if prev:
+            w += 1
+        prev = False
+        continue
+    cat = unicodedata.category(ch)
+    if cat in ("Mn", "Me", "Cf") or (0x1F3FB <= cp <= 0x1F3FF):
+        cw = 0
+    elif unicodedata.east_asian_width(ch) in ("W", "F"):
+        cw = 2
+    else:
+        cw = 1
+    w += cw
+    prev = (cp >= 0x2000 and cw == 1)
+print(w)
+' "$1"
+    else
+        printf '%s\n' "$1" | LC_ALL=C.UTF-8 wc -L
+    fi
+}
+
 @test "emoji, Bangla and CJK text keep the dashboard border in line" {
     "$TG_BIN" task add "Gym 💪 then rest 😊" -p high --deadline today >/dev/null
     "$TG_BIN" task add "আজ ভালো দিন, অনেক কাজ শেষ করেছি এবং আমি প্রতিদিন উন্নতি করছি" --deadline today >/dev/null
@@ -43,7 +73,7 @@ _frame() {
         while IFS= read -r line; do
             line="${line//$'\033'\[K/}"
             [[ "$line" == "│"* ]] || continue
-            width="$(printf '%s\n' "$line" | LC_ALL=C.UTF-8 wc -L)"
+            width="$(_display_width "$line")"
             if [ "$width" -ne 100 ]; then
                 echo "view $view: line is $width columns wide: $line"
                 return 1

@@ -148,7 +148,14 @@ _tg_task_query_table() {
             " -header -column
         )" || return $?
 
-        if [[ -z "$output" ]]; then
+        local line_count=0 _l
+        if [[ -n "$output" ]]; then
+            while IFS= read -r _l; do
+                line_count=$(( line_count + 1 ))
+                (( line_count >= 3 )) && break
+            done <<< "$output"
+        fi
+        if (( line_count < 3 )); then
             printf 'No matching tasks.\n'
         else
             printf '%s\n' "$output"
