@@ -96,6 +96,21 @@ In `auto` mode, tasks, focus sessions and diary entries created offline in SQLit
 tg alerts enable      # systemd user timer: checks every 5 minutes
 ```
 
+### Tab completion
+
+`make install` sets up Tab completion for bash and zsh: press Tab to complete commands, subcommands, options and values, including your task IDs (with their titles in zsh), categories, focus presets and Ollama models.
+
+```text
+tg di<Tab>                     ->  tg diary
+tg focus start --preset <Tab>  ->  quick  pomodoro  deep  long
+tg task complete <Tab>         ->  12 -- Finish OS lab   15 -- Gym
+```
+
+- **bash**: works on its own when the `bash-completion` package is installed (`sudo pacman -S bash-completion`). Without it, add `source <(tg completion bash)` to `~/.bashrc`.
+- **zsh**: add `fpath=(~/.local/share/zsh/site-functions $fpath)` to `~/.zshrc` *before* `compinit` (or before oh-my-zsh is loaded). Or add `eval "$(tg completion zsh)"` after `compinit`.
+
+Open a new terminal afterwards.
+
 ### Uninstall
 
 ```bash
@@ -404,6 +419,7 @@ Terminal_Guardian/
 │   └── sqlite_schema.sql       # Offline schema, including sync triggers
 ├── config/config.example       # Example user config
 ├── systemd/                    # User service + timer for `tg alerts check`
+├── completions/                # Tab completion for bash (tg.bash) and zsh (_tg)
 ├── tests/                      # Bats test suites (isolated, never touch your real DB)
 ├── .github/workflows/ci.yml    # CI: syntax, ShellCheck, Bats
 ├── install.sh / uninstall.sh   # User-level install; uninstall keeps your data unless --purge
