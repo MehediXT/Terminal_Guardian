@@ -24,6 +24,8 @@ main() {
     fi
 
     rm -f "$BIN_DIR/tg"
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/tg"
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_tg"
     rm -f "$SYSTEMD_USER_DIR/terminal-guardian.service"
     rm -f "$SYSTEMD_USER_DIR/terminal-guardian.timer"
     rm -rf "$APP_DIR"
@@ -32,7 +34,7 @@ main() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload 2>/dev/null || true
     fi
-    echo "Removed Terminal Guardian program files and systemd units."
+    echo "Removed Terminal Guardian program files, tab completion and systemd units."
 
     if [[ "$purge" == "true" ]]; then
         local reply=""

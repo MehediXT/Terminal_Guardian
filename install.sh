@@ -15,6 +15,8 @@ APP_DIR="${APP_DIR:-$PREFIX/lib/terminal-guardian}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/terminal-guardian"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/terminal-guardian"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+BASH_COMPLETION_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+ZSH_COMPLETION_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions"
 
 write_default_config() {
     cat <<'EOF'
@@ -115,7 +117,7 @@ main() {
     # Fresh copy of the application code (no stale files from older versions).
     local staging
     staging="$(mktemp -d "$(dirname "$APP_DIR")/.tg-install.XXXXXX")"
-    cp -r "$SCRIPT_DIR/bin" "$SCRIPT_DIR/src" "$SCRIPT_DIR/database" "$staging/"
+    cp -r "$SCRIPT_DIR/bin" "$SCRIPT_DIR/src" "$SCRIPT_DIR/database" "$SCRIPT_DIR/completions" "$staging/"
     chmod +x "$staging/bin/tg"
     rm -rf "$APP_DIR"
     mv "$staging" "$APP_DIR"
@@ -130,6 +132,12 @@ main() {
     done
 
     ln -sfn "$APP_DIR/bin/tg" "$BIN_DIR/tg"
+
+    # Tab completion: bash-completion loads this folder on its own; zsh needs
+    # it in fpath (see the note printed below).
+    mkdir -p "$BASH_COMPLETION_DIR" "$ZSH_COMPLETION_DIR"
+    cp "$SCRIPT_DIR/completions/tg.bash" "$BASH_COMPLETION_DIR/tg"
+    cp "$SCRIPT_DIR/completions/_tg" "$ZSH_COMPLETION_DIR/_tg"
 
     if [[ ! -f "$CONFIG_DIR/config" ]]; then
         if [[ -f "$SCRIPT_DIR/config/config.example" ]]; then
@@ -159,6 +167,9 @@ main() {
     echo "Next steps:"
     echo "  tg db check          # verify the database (falls back to SQLite automatically)"
     echo "  tg alerts enable     # background checks every 5 minutes (systemd user timer)"
+    echo "Tab completion: installed for bash and zsh. For zsh, add this line to ~/.zshrc"
+    echo "  before 'compinit' (or before oh-my-zsh is loaded), then open a new terminal:"
+    echo "  fpath=($ZSH_COMPLETION_DIR \$fpath)"
 }
 
 main "$@"
