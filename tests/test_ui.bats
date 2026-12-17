@@ -23,6 +23,56 @@ _frame() {
     done
 }
 
+@test "emoji, Bangla and CJK text keep the dashboard border in line" {
+    "$TG_BIN" task add "Gym 💪 then rest 😊" -p high --deadline today >/dev/null
+    "$TG_BIN" task add "আজ ভালো দিন, অনেক কাজ শেষ করেছি এবং আমি প্রতিদিন উন্নতি করছি" --deadline today >/dev/null
+    "$TG_BIN" task add "日本語のタスクとても長いタイトルです日本語のタスクとても長いタイトルです" --deadline today >/dev/null
+    "$TG_BIN" diary add "great day 😊 আজ ভালো দিন 日本語" --mood 9 >/dev/null
+    local view out line width bordered
+    for view in 1 2 8; do
+        out="$(env TG_UI_COLS=100 TG_UI_ROWS=24 bash -c '
+            source "$1"; tg_config_load ""
+            tg_load_module alerts/notifications.sh; tg_load_module productivity/focus.sh
+            tg_load_module productivity/calendar.sh; tg_load_module productivity/diary.sh
+            tg_load_module ui/dashboard.sh
+            _tg_ui_init_colors; _tg_ui_collect_system_metrics; _tg_ui_collect_db_data 200 true ""
+            _tg_ui_focus_init; _tg_ui_cal_today
+            _tg_ui_render_screen "$2" 0 "" true ""' _ "$TG_BIN" "$view")"
+        [[ "$out" == *"💪"* || "$view" == 8 ]]
+        bordered=0
+        while IFS= read -r line; do
+            line="${line//$'\033'\[K/}"
+            [[ "$line" == "│"* ]] || continue
+            width="$(printf '%s\n' "$line" | LC_ALL=C.UTF-8 wc -L)"
+            if [ "$width" -ne 100 ]; then
+                echo "view $view: line is $width columns wide: $line"
+                return 1
+            fi
+            bordered=$(( bordered + 1 ))
+        done <<< "$out"
+        [ "$bordered" -gt 10 ]
+    done
+}
+
+@test "display width counts wide, zero-width and emoji sequences" {
+    run bash -c '
+        source "$1/src/ui/dashboard.sh"
+        for t in "abc" "│●▸" "😊x" "日本" "❤️" "👍🏽" "ভালো" "a͡b"; do
+            _tg_ui_widthv w "$t"; printf "%s=%s\n" "$t" "$w"
+        done
+        _tg_ui_truncv cut "😊😊😊😊" 4; _tg_ui_widthv cw "$cut"; printf "cut=%s:%s\n" "$cut" "$cw"' _ "$PROJECT_ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"abc=3"* ]]
+    [[ "$output" == *"│●▸=3"* ]]
+    [[ "$output" == *"😊x=3"* ]]
+    [[ "$output" == *"日本=4"* ]]
+    [[ "$output" == *"❤️=2"* ]]
+    [[ "$output" == *"👍🏽=2"* ]]
+    [[ "$output" == *"ভালো=4"* ]]
+    [[ "$output" == *"a͡b=2"* ]]
+    [[ "$output" == *"cut=😊… :4"* ]]
+}
+
 @test "dashboard draws rounded frame, tab bar, panel titles and status bar" {
     _frame 120 30
     [ "$status" -eq 0 ]
