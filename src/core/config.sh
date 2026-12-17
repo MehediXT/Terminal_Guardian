@@ -63,6 +63,9 @@ tg_config_set_defaults() {
     TG_SOUND_ENABLED="${TG_SOUND_ENABLED:-true}"
     TG_SOUND_FILE="${TG_SOUND_FILE:-}"
 
+    # Diary: evening reminder time (HH:MM, 24h) when today's page is empty; empty = off
+    TG_DIARY_REMIND_AT="${TG_DIARY_REMIND_AT:-}"
+
     # Calendar: first day of the week (sun, mon or sat)
     TG_CALENDAR_WEEK_START="${TG_CALENDAR_WEEK_START:-sun}"
 
@@ -92,7 +95,7 @@ _tg_config_assign_allowed_key() {
         TG_DEADLINE_WARN_HOURS|\
         TG_FOCUS_MINUTES|TG_BREAK_MINUTES|TG_CALENDAR_WEEK_START|TG_UI_THEME|\
         TG_LONG_BREAK_MINUTES|TG_LONG_BREAK_EVERY|TG_AUTO_BREAK|TG_FOCUS_PRESETS|\
-        TG_SOUND_ENABLED|TG_SOUND_FILE|\
+        TG_SOUND_ENABLED|TG_SOUND_FILE|TG_DIARY_REMIND_AT|\
         TG_OLLAMA_HOST|TG_OLLAMA_MODEL|TG_OLLAMA_TIMEOUT|TG_OLLAMA_ALLOW_REMOTE|TG_OLLAMA_KEEP_ALIVE|\
         TG_NOTIFICATION_ENABLED|TG_LOG_LEVEL|TG_LOG_FILE)
             if tg_config_is_env_preset "$key"; then
@@ -166,7 +169,7 @@ tg_config_load() {
 tg_config_set_value() {
     local key="$1" val="$2"
     case "$key" in
-        TG_OLLAMA_MODEL|TG_UI_THEME|TG_CALENDAR_WEEK_START) ;;
+        TG_OLLAMA_MODEL|TG_UI_THEME|TG_CALENDAR_WEEK_START|TG_DIARY_REMIND_AT) ;;
         *)
             tg_log_error "Refusing to save unsupported config key: $key"
             return "$TG_EXIT_VALIDATION"

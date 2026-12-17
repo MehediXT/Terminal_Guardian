@@ -32,6 +32,7 @@ Subcommands:
   stats [--days N]           Mood summary and writing streak (default: last 30 days)
   delete DATE [-y|--yes]     Delete a day's page
   export [-o FILE]           Save every entry to one Markdown file
+  remind [HH:MM|off]         Get a desktop reminder at that time if today's page is empty
 
 DATE is YYYY-MM-DD, "today", "yesterday" or anything 'date -d' accepts
 ("2 days ago", "last friday").
@@ -373,6 +374,52 @@ tg_diary_edit() {
 }
 
 # ---------------------------------------------------------------------------
+# Evening reminder
+# ---------------------------------------------------------------------------
+
+# Validate a reminder time: tg_diary_valid_time <HH:MM>
+tg_diary_valid_time() {
+    [[ "$1" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]
+}
+
+tg_diary_remind_state_file() {
+    printf '%s/diary_reminded' "${TG_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/terminal-guardian}"
+}
+
+# Send the diary reminder when it is due: the time TG_DIARY_REMIND_AT has
+# passed, today's page has no text yet and no reminder went out today.
+# Returns 0 when a reminder was sent, 1 otherwise.
+#   tg_diary_remind_check [now HH:MM, default: the current time]
+tg_diary_remind_check() {
+    local at="${TG_DIARY_REMIND_AT:-}" now="${1:-}" today state last=""
+    [[ -z "$at" || "$at" == "off" ]] && return 1
+    if ! tg_diary_valid_time "$at"; then
+        tg_log_warn "Ignoring TG_DIARY_REMIND_AT='$at': expected HH:MM (24-hour), e.g. 22:00."
+        return 1
+    fi
+    [[ -n "$now" ]] || printf -v now '%(%H:%M)T' -1
+    [[ "$now" < "$at" ]] && return 1
+    printf -v today '%(%Y-%m-%d)T' -1
+    state="$(tg_diary_remind_state_file)"
+    [[ -f "$state" ]] && last="$(<"$state")"
+    [[ "$last" == "$today" ]] && return 1
+
+    local row _d _m body=""
+    row="$(tg_diary_get "$today" 2>/dev/null)" || return 1
+    [[ -n "$row" ]] && IFS=$'\x1f' read -r _d _m body _ <<< "$row"
+    [[ -n "${body//[[:space:]]/}" ]] && return 1
+
+    if declare -F tg_notify_send >/dev/null 2>&1; then
+        tg_notify_send "Time for your diary" \
+            "How was today? Write a few lines and rate it 1-10: run 'tg diary write' or press w in the dashboard." normal || true
+    fi
+    mkdir -p "${state%/*}" 2>/dev/null || true
+    printf '%s\n' "$today" > "$state" 2>/dev/null || true
+    tg_log_info "Diary reminder sent for $today."
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -587,6 +634,31 @@ tg_diary_cmd() {
             fi
             tg_diary_remove "$day" || return $?
             printf 'Deleted the diary entry for %s.\n' "$day"
+            ;;
+        remind|reminder)
+            local when="${1:-}"
+            if [[ -z "$when" ]]; then
+                if [[ -n "${TG_DIARY_REMIND_AT:-}" && "${TG_DIARY_REMIND_AT}" != "off" ]]; then
+                    printf 'Diary reminder: every day at %s, if you have not written yet.\n' "$TG_DIARY_REMIND_AT"
+                    printf "It is checked by the alerts timer ('tg alerts enable') and while the dashboard is open.\n"
+                else
+                    printf 'Diary reminder: off. Turn it on with: tg diary remind 22:00\n'
+                fi
+                return 0
+            fi
+            if [[ "$when" == "off" || "$when" == "none" ]]; then
+                tg_config_set_value TG_DIARY_REMIND_AT "" || return $?
+                printf 'Diary reminder turned off.\n'
+                return 0
+            fi
+            [[ "$when" =~ ^[0-9]:[0-5][0-9]$ ]] && when="0${when}"
+            if ! tg_diary_valid_time "$when"; then
+                tg_log_error "Invalid time '$1': use HH:MM in 24-hour time, e.g. 22:00, or 'off'."
+                return "$TG_EXIT_VALIDATION"
+            fi
+            tg_config_set_value TG_DIARY_REMIND_AT "$when" || return $?
+            printf 'Diary reminder set for %s every day (only when today is still empty).\n' "$when"
+            printf "Make sure the background check runs: tg alerts enable\n"
             ;;
         export)
             local out=""

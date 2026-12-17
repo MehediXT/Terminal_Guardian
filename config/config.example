@@ -27,6 +27,10 @@ TG_FOCUS_PRESETS="quick:15 pomodoro:25 deep:50 long:90"   # add your own, e.g. e
 TG_SOUND_ENABLED="true"        # play a sound when a session or break ends
 TG_SOUND_FILE=""               # custom sound file (.oga/.wav); empty = system sound
 
+# Diary: remind me at this time (HH:MM) if today's page is still empty; empty = off.
+# Set it with: tg diary remind 22:00   (needs 'tg alerts enable' or an open dashboard)
+TG_DIARY_REMIND_AT=""
+
 TG_CALENDAR_WEEK_START="sun"   # first calendar column: sun, mon or sat
 
 TG_OLLAMA_HOST="http://127.0.0.1:11434"
