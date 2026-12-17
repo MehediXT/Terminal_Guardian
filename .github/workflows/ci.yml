@@ -37,7 +37,9 @@ jobs:
       - name: ShellCheck (warnings and errors)
         # .shellcheckrc enables every optional style check for local use;
         # CI fails on real warnings/errors only.
-        run: shellcheck -x -S warning bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash
+        run: |
+          shellcheck -x -S warning bin/tg install.sh uninstall.sh src/*/*.sh tests/test_helper.bash
+          shellcheck -s bash -S warning completions/tg.bash
 
       - name: Tests (bats)
         run: make test
