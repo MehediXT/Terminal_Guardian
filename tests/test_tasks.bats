@@ -234,3 +234,9 @@ EOF
     [ "$status" -eq 2 ]
     [[ "$output" == *"Nothing to search for"* ]]
 }
+
+@test "tg category list reports empty state when no categories exist" {
+    run "$TG_BIN" category list
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No categories found."* ]]
+}
