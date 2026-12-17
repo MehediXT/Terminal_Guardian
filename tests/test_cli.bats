@@ -10,7 +10,7 @@ teardown() { tg_test_teardown; }
     [ "$status" -eq 0 ]
     [[ "$output" == *"Usage:"* ]]
     [[ "$output" == *"Terminal Guardian"* ]]
-    for cmd in task category focus reminder calendar diary system alerts report ai completion db; do
+    for cmd in task category focus reminder calendar diary system alerts report ai completion db backup restore; do
         [[ "$output" == *"$cmd"* ]]
     done
 }

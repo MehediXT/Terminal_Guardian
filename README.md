@@ -96,6 +96,17 @@ In `auto` mode, tasks, focus sessions and diary entries created offline in SQLit
 tg alerts enable      # systemd user timer: checks every 5 minutes
 ```
 
+### Backup and restore
+
+```bash
+tg backup ~/tg-backup-2026-01-01        # creates a new private directory
+tg restore ~/tg-backup-2026-01-01 --yes # replaces the backed-up databases
+```
+
+Backups contain the local SQLite database, including pending offline changes, and, when configured and reachable, a PostgreSQL dump. PostgreSQL backups require `pg_dump`; restoring them requires `pg_restore` and a dedicated Terminal Guardian database. If PostgreSQL is unavailable in auto mode, the command fails instead of silently omitting it; use `tg backup <directory> --sqlite-only` to explicitly save only local data. A SQLite-only backup cannot recover PostgreSQL data.
+
+Stop the dashboard, background alerts, and other Terminal Guardian processes before restoring. Restore replaces the databases included in the backup; it does not merge changes made since the backup. PostgreSQL is restored in a transaction, followed by SQLite: if the latter fails, PostgreSQL may already have been restored. Store backups securely; they contain personal data, but do not include configuration or credentials.
+
 ### Tab completion
 
 `make install` sets up Tab completion for bash and zsh: press Tab to complete commands, subcommands, options and values, including your task IDs (with their titles in zsh), categories, focus presets and Ollama models.

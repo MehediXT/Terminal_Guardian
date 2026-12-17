@@ -52,6 +52,8 @@ Commands:
   calendar              Month calendar of task deadlines (tg calendar [YYYY-MM|next|prev] [--day DATE])
   diary                 Personal daily diary with a 1-10 mood (write, add, mood, show, list, search, stats, export)
   db                    Database (check, migrate, sync, status)
+  backup                Back up database data to a new directory
+  restore               Restore a backup (requires --yes)
   completion            Print the bash or zsh tab-completion script (tg completion bash|zsh)
   help                  Show help for Terminal Guardian or a specific command
 
@@ -282,6 +284,10 @@ tg_route_command() {
             ;;
         db)
             tg_db_cmd "$@"
+            ;;
+        backup|restore)
+            tg_load_module "core/backup.sh"
+            "tg_${command}_cmd" "$@"
             ;;
         completion|completions)
             tg_completion_cmd "$@"
