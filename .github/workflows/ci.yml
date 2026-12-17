@@ -26,7 +26,8 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck bats sqlite3 jq curl
+          # postgresql: tests/test_postgres.bats starts a throwaway server
+          sudo apt-get install -y -qq shellcheck bats sqlite3 jq curl postgresql
           shellcheck --version | head -2
           bats --version
 
