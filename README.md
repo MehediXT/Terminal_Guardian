@@ -269,10 +269,10 @@ Choose one model to start with (download sizes are approximate):
 
 | Model | Download | When to try it |
 | --- | --- | --- |
-| [`LiquidAI/lfm2.5-1.2b-instruct`](https://ollama.com/LiquidAI/lfm2.5-1.2b-instruct) | 731 MB | A small starting point for a 4 GB computer; best for simple instructions rather than complex programming. |
-| [`qwen3:1.7b`](https://ollama.com/library/qwen3:1.7b) | 1.4 GB | Another small option for a 4 GB computer when enough memory is free. |
-| [`lfm2.5:8b`](https://ollama.com/library/lfm2.5:8b) | 5.2 GB | LFM2.5 8B-A1B; try it on an 8 GB computer with plenty of free memory, or a larger system. |
-| [`gemma4:e2b`](https://ollama.com/library/gemma4:e2b) | About 4.6 GB or more, depending on platform | Try with at least 8 GB of available memory; E2B describes effective parameters, not memory usage. |
+| [`qwen3:1.7b`](https://ollama.com/library/qwen3:1.7b) | 1.4 GB | A smaller Ollama option for an 8 GB computer when roughly 4 GB is available for AI. |
+| [`LiquidAI/lfm2.5-1.2b-instruct`](https://ollama.com/LiquidAI/lfm2.5-1.2b-instruct) | 731 MB | A lighter alternative for simple instructions; not intended for complex programming. |
+| [`lfm2.5:8b`](https://ollama.com/library/lfm2.5:8b) | 5.2 GB | LFM2.5 8B-A1B; use on a larger system with enough free memory for the model and runtime. |
+| [`gemma4:e2b`](https://ollama.com/library/gemma4:e2b) | About 4.6 GB or more, depending on platform | The standard Ollama package needs more than a 4 GB model budget. E2B describes effective parameters, not memory usage. |
 
 For example:
 
@@ -282,6 +282,8 @@ tg ai use qwen3:1.7b
 ```
 
 Download size is not the same as RAM or VRAM use: Ollama, the context window, and other apps also need memory. An 8 GB machine may struggle with a 5.2 GB model if much of its RAM is already in use. With less VRAM, Ollama can offload work to system RAM, often more slowly. Check `tg ai ps` to see loaded model memory use and choose a smaller model if needed. Download sizes and model tags can change; check the linked Ollama pages for current details.
+
+For experimentation, [Unsloth's Gemma 4 E2B Q3_K_M GGUF](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF) lists a roughly 2.54 GB model file. A text-only setup without the image encoder may be worth trying within a roughly 4 GB AI memory budget, but the runtime and context need additional memory. Its import and operation with Ollama and Terminal Guardian have not been verified here.
 
 ### Keeping RAM free
 
