@@ -265,25 +265,21 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 
 ### Choosing a model
 
-Choose one model to start with (download sizes are approximate):
+Start with one model:
 
-| Model | Download | When to try it |
+| Model | Approximate download | When to use it |
 | --- | --- | --- |
-| [`qwen3:1.7b`](https://ollama.com/library/qwen3:1.7b) | 1.4 GB | A smaller Ollama option for an 8 GB computer when roughly 4 GB is available for AI. |
-| [`LiquidAI/lfm2.5-1.2b-instruct`](https://ollama.com/LiquidAI/lfm2.5-1.2b-instruct) | 731 MB | A lighter alternative for simple instructions; not intended for complex programming. |
-| [`lfm2.5:8b`](https://ollama.com/library/lfm2.5:8b) | 5.2 GB | LFM2.5 8B-A1B; use on a larger system with enough free memory for the model and runtime. |
-| [`gemma4:e2b`](https://ollama.com/library/gemma4:e2b) | About 4.6 GB or more, depending on platform | The standard Ollama package needs more than a 4 GB model budget. E2B describes effective parameters, not memory usage. |
+| [`lfm3:1.7b`](https://ollama.com/library/lfm3:1.7b) | 1.1 GB for the CPU Q4_K_M variant | Recommended starting point for planning, quick questions, and short code examples. A good first choice with roughly 4 GB free for AI. |
+| [`lfm2.5:8b`](https://ollama.com/library/lfm2.5:8b) | 5.2 GB | Optional larger alternative for systems with more free memory. It's not an automatic upgrade for every task. |
 
-For example:
+To try the recommended model:
 
 ```bash
-ollama pull qwen3:1.7b
-tg ai use qwen3:1.7b
+ollama pull lfm3:1.7b
+tg ai use lfm3:1.7b
 ```
 
-Download size is not the same as RAM or VRAM use: Ollama, the context window, and other apps also need memory. An 8 GB machine may struggle with a 5.2 GB model if much of its RAM is already in use. With less VRAM, Ollama can offload work to system RAM, often more slowly. Check `tg ai ps` to see loaded model memory use and choose a smaller model if needed. Download sizes and model tags can change; check the linked Ollama pages for current details.
-
-For experimentation, [Unsloth's Gemma 4 E2B Q3_K_M GGUF](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF) lists a roughly 2.54 GB model file. A text-only setup without the image encoder may be worth trying within a roughly 4 GB AI memory budget, but the runtime and context need additional memory. Its import and operation with Ollama and Terminal Guardian have not been verified here.
+Download size is not total RAM use. Ollama, the context window, your OS, and other apps also need memory. The 4 GB guidance is **free memory for AI**, not a 4 GB system requirement. Start with a modest context (for example, 4K tokens) and use `tg ai ps` to see Ollama's reported model memory. The 8B model needs more than a roughly 4 GB AI memory budget.
 
 ### Keeping RAM free
 
@@ -354,7 +350,7 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 | `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
 | `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
 | `TG_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only unless `TG_OLLAMA_ALLOW_REMOTE=true`) |
-| `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `qwen3:1.7b`. If it is not installed, the first installed model is used with a warning |
+| `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `lfm3:1.7b`. If it is not installed, the first installed model is used with a warning |
 | `TG_OLLAMA_KEEP_ALIVE` | `5m` | How long a model stays in RAM after a request (`1m`, `0` = right away, `-1` = keep) |
 | `TG_OLLAMA_TIMEOUT` | `120` | Seconds to wait for an AI answer |
 | `TG_NOTIFICATION_ENABLED` | `true` | Desktop notifications |
@@ -399,7 +395,7 @@ Run `tg db check`. In `auto` mode Terminal Guardian should fall back to SQLite, 
 <details>
 <summary>AI says "Ollama is not reachable" / "server offline"</summary>
 
-Start the server with `tg ai server start` (or `ollama serve`), then check with `tg ai server status`. Make sure a model is installed: `tg ai models`, or `ollama pull qwen3:1.7b`.
+Start the server with `tg ai server start` (or `ollama serve`), then check with `tg ai server status`. Make sure a model is installed: `tg ai models`, or `ollama pull lfm3:1.7b`.
 
 </details>
 

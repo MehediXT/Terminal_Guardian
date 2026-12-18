@@ -64,7 +64,7 @@ tg_ollama_pick_model() {
         TG_AI_MODEL="$(head -n 1 <<< "$installed")"
     fi
     if [[ -z "$TG_AI_MODEL" ]]; then
-        tg_log_error "No Ollama model installed. Pull one first, e.g.: ollama pull qwen3:1.7b"
+        tg_log_error "No Ollama model installed. Pull one first, e.g.: ollama pull lfm3:1.7b"
         return "$TG_EXIT_DEPENDENCY"
     fi
 }

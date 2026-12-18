@@ -147,7 +147,7 @@ _tg_ai_model_cmd() {
     case "$subcmd" in
         models)
             if [[ -z "$installed" ]]; then
-                printf 'No models installed. Try: ollama pull qwen3:1.7b\n'
+                printf 'No models installed. Try: ollama pull lfm3:1.7b\n'
                 return 0
             fi
             local mark extra
