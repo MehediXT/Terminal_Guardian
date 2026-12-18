@@ -2377,7 +2377,7 @@ _tg_ui_prompt_ai() {
         return 1
     fi
     if ! tg_ollama_is_available || ! tg_ollama_pick_model 2>/dev/null; then
-        _UI_STATUS_MSG="Ollama unavailable or no model installed (ollama serve; ollama pull llama3.2)."
+        _UI_STATUS_MSG="Ollama unavailable or no model installed (ollama serve; ollama pull lfm3:1.7b)."
         return 1
     fi
 

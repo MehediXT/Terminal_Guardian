@@ -244,7 +244,7 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 
 ## Local AI with Ollama
 
-`tg ai` talks to [Ollama](https://ollama.com) on your own machine. Your task data never leaves it, and model output is only displayed, never executed.
+`tg ai` talks to [Ollama](https://ollama.com) on your own machine by default. Local models process task data locally; remote servers or cloud models may send it elsewhere. Model output is displayed, never executed.
 
 ### Commands
 
@@ -265,13 +265,21 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 
 ### Choosing a model
 
+Start with one model:
+
+| Model | Approximate download | When to use it |
+| --- | --- | --- |
+| [`lfm3:1.7b`](https://ollama.com/library/lfm3:1.7b) | 1.1 GB for the CPU Q4_K_M variant | Recommended starting point for planning, quick questions, and short code examples. A good first choice with roughly 4 GB free for AI. |
+| [`lfm2.5:8b`](https://ollama.com/library/lfm2.5:8b) | 5.2 GB | Optional larger alternative for systems with more free memory. It's not an automatic upgrade for every task. |
+
+To try the recommended model:
+
 ```bash
-ollama pull qwen2.5-coder:7b     # ~4.7 GB RAM: fast, great for code questions
-ollama pull gemma3:12b           # ~8.2 GB RAM: better for planning and plain-language answers
-tg ai use qwen2.5-coder:7b       # make it the default
+ollama pull lfm3:1.7b
+tg ai use lfm3:1.7b
 ```
 
-Pick a model whose size leaves room for your browser and other apps. On a 16 GB machine, a 7B model is the comfortable choice; a 12B model works if you close heavy apps first.
+Download size is not total RAM use. Ollama, the context window, your OS, and other apps also need memory. The 4 GB guidance is **free memory for AI**, not a 4 GB system requirement. Start with a modest context (for example, 4K tokens) and use `tg ai ps` to see Ollama's reported model memory. The 8B model needs more than a roughly 4 GB AI memory budget.
 
 ### Keeping RAM free
 
@@ -342,7 +350,7 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 | `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
 | `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
 | `TG_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only unless `TG_OLLAMA_ALLOW_REMOTE=true`) |
-| `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `qwen2.5-coder:7b`. If it is not installed, the first installed model is used with a warning |
+| `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `lfm3:1.7b`. If it is not installed, the first installed model is used with a warning |
 | `TG_OLLAMA_KEEP_ALIVE` | `5m` | How long a model stays in RAM after a request (`1m`, `0` = right away, `-1` = keep) |
 | `TG_OLLAMA_TIMEOUT` | `120` | Seconds to wait for an AI answer |
 | `TG_NOTIFICATION_ENABLED` | `true` | Desktop notifications |
@@ -387,7 +395,7 @@ Run `tg db check`. In `auto` mode Terminal Guardian should fall back to SQLite, 
 <details>
 <summary>AI says "Ollama is not reachable" / "server offline"</summary>
 
-Start the server with `tg ai server start` (or `ollama serve`), then check with `tg ai server status`. Make sure a model is installed: `tg ai models`, or `ollama pull qwen2.5-coder:7b`.
+Start the server with `tg ai server start` (or `ollama serve`), then check with `tg ai server status`. Make sure a model is installed: `tg ai models`, or `ollama pull lfm3:1.7b`.
 
 </details>
 
