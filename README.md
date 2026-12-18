@@ -244,7 +244,7 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 
 ## Local AI with Ollama
 
-`tg ai` talks to [Ollama](https://ollama.com) on your own machine by default. Local models process task data locally; remote servers or cloud models may send it elsewhere. Model output is displayed, never executed.
+`tg ai` talks to [Ollama](https://ollama.com) on your own machine by default. Local models process task data locally; remote servers or cloud models may send it elsewhere. The model never runs shell commands. The optional task tool previews one new task before saving it.
 
 ### Commands
 
@@ -252,6 +252,7 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 | --- | --- |
 | `tg ai chat` | Interactive chat (`/help` inside for commands) |
 | `tg ai ask "<question>"` | One question, answered with your task list as context |
+| `tg ai add-task "<request>"` | Drafts one task from a request, then asks before saving it |
 | `tg ai plan` | Suggests a plan for the rest of today |
 | `tg ai breakdown <id>` | Breaks a task into small, time-boxed steps |
 | `tg ai review [days]` | Reviews completed tasks and focus history |
@@ -262,6 +263,16 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 | `tg ai unload [model]` (alias `stop`) | Frees the RAM right away |
 | `tg ai use <model>` | Sets and saves the default model |
 | `tg ai server start\|stop\|restart\|status` | Controls the Ollama server (uses `sudo` for the system service) |
+
+### Add a task with tool calling
+
+Use a tool-capable model on a loopback Ollama server. Start with `lfm3:1.7b`, which was tested with this flow:
+
+```bash
+tg ai add-task "Add a task for tomorrow to update my GPU driver"
+```
+
+Terminal Guardian uses your active tasks and local dates to draft a title and optional due date. Review the proposal and press `y` to save it; anything else cancels. On the interactive **5 AI** screen, press **t** for the same flow. Ordinary Ask and Plan stay read-only. Adding a task does not perform it or run commands from its title.
 
 ### Choosing a model
 

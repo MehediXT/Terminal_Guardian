@@ -1867,7 +1867,7 @@ _tg_ui_render_subscreen() {
             else
                 out_lines+=("  ${_UI_DIM}Press ${_UI_KEY}p${_UI_DIM} to ask anything or ${_UI_KEY}P${_UI_DIM} to plan your day. Answers stay local and are never executed.${_UI_RST}")
             fi
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "p Ask|P Plan my day|m Switch model|L Load|U Unload (free RAM)|c Clear|q Back" out_lines
+            _tg_ui_subscreen_footer "$mw" "$body_rows" "p Ask|t Add AI task|P Plan my day|m Switch model|L Load|U Unload (free RAM)|c Clear|q Back" out_lines
             ;;
         6)
             _UI_PANEL_TITLE="Reports"
@@ -2032,7 +2032,7 @@ _tg_ui_render_subscreen() {
             out_lines+=("  [e] / [Enter]   Edit the selected day   [m] Set its mood   [d] Delete it   [/] Search")
             out_lines+=("  [J] / [K]       Scroll a long page      [E] Export everything to Markdown")
             out_lines+=("  ${_UI_BOLD}AI [5]${_UI_RST}")
-            out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model")
+            out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model    [t] Draft a task")
             out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
             out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
             out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
@@ -2358,6 +2358,33 @@ _tg_ui_load_ai_modules() {
         tg_load_module "ai/prompts.sh"
     fi
     declare -F tg_ollama_ask_quiet >/dev/null 2>&1
+}
+
+# Draft one task from local context and confirm before saving it.
+_tg_ui_ai_add_task() {
+    if ! _tg_ui_load_ai_modules || ! tg_load_module "ai/task-tool.sh"; then
+        _UI_STATUS_MSG="AI task tools unavailable."
+        return 1
+    fi
+    local request proposal preview answer
+    _tg_ui_prompt request "Describe one task to add: "
+    if [[ -z "${request//[[:space:]]/}" ]]; then
+        _UI_STATUS_MSG="Cancelled. Nothing was added."
+        return 0
+    fi
+    printf '\r\033[KDrafting a task…'
+    if ! proposal="$(tg_ai_task_propose "$request" 2>/dev/null)"; then
+        _UI_STATUS_MSG="No task draft. Check that your local model supports tools."
+        return 1
+    fi
+    _tg_ui_flush_input
+    preview="$(tg_ai_task_preview "$proposal")" || return 1
+    _tg_ui_prompt answer "$preview"
+    if [[ "$answer" != [yY] ]]; then
+        _UI_STATUS_MSG="Cancelled. Nothing was added."
+        return 0
+    fi
+    _tg_ui_run_action tg_ai_task_commit "$proposal"
 }
 
 # Ask the local model; mode "ask" prompts for a question, "plan" plans the day.
@@ -3729,7 +3756,9 @@ EOF
                 fi
                 ;;
             t)
-                if [[ "$active_view" == "7" ]]; then
+                if [[ "$active_view" == "5" ]]; then
+                    _tg_ui_ai_add_task
+                elif [[ "$active_view" == "7" ]]; then
                     _tg_ui_cal_today
                 elif [[ "$active_view" == "3" && "$_DB_ONLINE" == "true" ]]; then
                     local tid ttitle=""
