@@ -30,6 +30,8 @@ _tg() {
     local -a commands
     commands=(
         'dashboard:open the full-screen dashboard (default)'
+        'backup:back up the databases'
+        'restore:restore a database backup'
         'task:add, list, update, complete and delete tasks'
         'category:manage task categories'
         'focus:focus sessions, breaks and presets'

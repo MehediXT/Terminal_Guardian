@@ -5,6 +5,7 @@ All notable changes to Terminal Guardian are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Database backup and restore for SQLite and PostgreSQL, including pending offline data.
 - Bash and Zsh tab completion scripts (`completions/tg.bash`, `completions/_tg`) and `tg completion` command, installed automatically by `install.sh`.
 - Evening diary reminder (`tg diary remind <HH:MM|off>`) integrated with `tg alerts check` and the dashboard.
 - Diary mood ratings and snippets in daily/weekly reports (`tg report daily`, `tg report weekly`) and the dashboard Reports screen.

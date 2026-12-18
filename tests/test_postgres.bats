@@ -81,6 +81,40 @@ teardown() { tg_test_teardown; }
     [[ "$output" == *"Average mood   : 8.0 / 10"* ]]
 }
 
+@test "backup restores PostgreSQL and pending offline SQLite data" {
+    "$TG_BIN" task add 'Postgres before backup' >/dev/null
+    "$TG_BIN" diary add 'Postgres diary before backup' --mood 8 >/dev/null
+    env TG_DB_BACKEND=sqlite "$TG_BIN" task add 'Offline before backup' >/dev/null
+    run "$TG_BIN" backup "$TG_TEST_TMP/backup"
+    [ "$status" -eq 0 ]
+    "$TG_BIN" task add 'Postgres after backup' >/dev/null
+    env TG_DB_BACKEND=sqlite "$TG_BIN" task add 'Offline after backup' >/dev/null
+    run "$TG_BIN" restore "$TG_TEST_TMP/backup" --yes
+    [ "$status" -eq 0 ]
+    run env TG_DB_BACKEND=sqlite "$TG_BIN" task list
+    [[ "$output" == *'Offline before backup'* ]]
+    [[ "$output" != *'Offline after backup'* ]]
+    # Query directly so auto-sync does not alter the restored state.
+    run psql -h "$TG_DB_HOST" -p "$TG_DB_PORT" -U "$TG_DB_USER" -d "$TG_DB_NAME" -Atc 'SELECT title FROM tasks ORDER BY id'
+    [[ "$output" == *'Postgres before backup'* ]]
+    [[ "$output" != *'Postgres after backup'* ]]
+    run psql -h "$TG_DB_HOST" -p "$TG_DB_PORT" -U "$TG_DB_USER" -d "$TG_DB_NAME" -Atc 'SELECT body FROM diary_entries'
+    [[ "$output" == *'Postgres diary before backup'* ]]
+}
+
+@test "invalid PostgreSQL backup is rejected without changing either database" {
+    "$TG_BIN" task add 'Live PostgreSQL task' >/dev/null
+    env TG_DB_BACKEND=sqlite "$TG_BIN" task add 'Live SQLite task' >/dev/null
+    "$TG_BIN" backup "$TG_TEST_TMP/backup" >/dev/null
+    printf 'not a PostgreSQL archive' > "$TG_TEST_TMP/backup/postgres.dump"
+    run "$TG_BIN" restore "$TG_TEST_TMP/backup" --yes
+    [ "$status" -ne 0 ]
+    run psql -h "$TG_DB_HOST" -p "$TG_DB_PORT" -U "$TG_DB_USER" -d "$TG_DB_NAME" -Atc 'SELECT title FROM tasks'
+    [[ "$output" == *'Live PostgreSQL task'* ]]
+    run env TG_DB_BACKEND=sqlite "$TG_BIN" task list
+    [[ "$output" == *'Live SQLite task'* ]]
+}
+
 @test "diary entries written offline in SQLite sync to PostgreSQL, deletes too" {
     run env TG_DB_BACKEND=sqlite "$TG_BIN" diary add "offline day" --date 2026-01-10 --mood 3
     [ "$status" -eq 0 ]

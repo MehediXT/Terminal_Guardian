@@ -78,7 +78,7 @@ _tg() {
         if [[ "$cur" == -* ]]; then
             _tg_complete_words "-c --config -v --version -h --help"
         else
-            _tg_complete_words "dashboard task category focus reminder system alerts ai report calendar diary db help completion"
+            _tg_complete_words "dashboard task category focus reminder system alerts ai report calendar diary db backup restore help completion"
         fi
         return 0
     fi
@@ -99,7 +99,7 @@ _tg() {
             diary|journal|notes) _tg_complete_words "write add mood show list search stats delete export remind" ;;
             db)        _tg_complete_words "check migrate sync status" ;;
             dashboard|dash) _tg_complete_words "--once --help" ;;
-            help)      _tg_complete_words "dashboard task category focus reminder system alerts ai report calendar diary db" ;;
+            help)      _tg_complete_words "dashboard task category focus reminder system alerts ai report calendar diary db backup restore" ;;
             completion) _tg_complete_words "bash zsh" ;;
         esac
         return 0
