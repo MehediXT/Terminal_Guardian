@@ -262,6 +262,7 @@ tg_route_command() {
             tg_load_module "ai/ollama.sh"
             tg_load_module "ai/context.sh"
             tg_load_module "ai/prompts.sh"
+            tg_load_module "ai/task-tool.sh"
             tg_load_module "ai/assistant.sh"
             tg_ai_cmd "$@"
             ;;

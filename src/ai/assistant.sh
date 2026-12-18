@@ -13,6 +13,7 @@ Usage: tg ai <subcommand>
 Subcommands:
   chat            Interactive chat with your local model (/help inside for commands)
   ask <question>  One-shot question, answered with your task list as context
+  add-task <text> Preview and confirm one new task using a tool-capable local model
   plan            Suggest a plan for the rest of today from your active tasks
   breakdown <id>  Break a task into smaller, time-boxed steps
   review [days]   Review completed tasks and focus history (default: 7 days)
@@ -30,7 +31,7 @@ Model memory (RAM):
 
 Configuration: TG_OLLAMA_HOST (default http://127.0.0.1:11434), TG_OLLAMA_MODEL
 (default: first installed model), TG_OLLAMA_TIMEOUT (seconds), TG_OLLAMA_KEEP_ALIVE.
-Everything runs locally; model output is only displayed, never executed.
+Models never run shell commands. The add-task command saves one task only after review.
 EOF
 }
 
@@ -244,6 +245,10 @@ tg_ai_cmd() {
         -h|--help|help)
             tg_ai_usage
             return 0
+            ;;
+        add-task)
+            tg_ai_task_cli "$@"
+            return $?
             ;;
         chat|ask|plan|breakdown|review|explain-system|models|ps|load|unload|stop|use) ;;
         server)

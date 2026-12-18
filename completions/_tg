@@ -91,7 +91,7 @@ _tg() {
             alerts|alert) subs=('list:alert rules' 'config:thresholds and timer' 'check:run one check'
                          'history:past alerts' 'ack:acknowledge alerts' 'test:test notification'
                          'enable:turn on the background timer' 'disable:turn off the background timer') ;;
-            ai) subs=('chat:interactive chat' 'ask:one question' 'plan:plan the rest of today'
+            ai) subs=('chat:interactive chat' 'ask:one question' 'add-task:draft and confirm one task' 'plan:plan the rest of today'
                       'breakdown:split a task into steps' 'review:review your week'
                       'explain-system:explain system load' 'models:installed models' 'ps:models in RAM'
                       'load:load a model into RAM' 'unload:free RAM' 'use:set the default model'
