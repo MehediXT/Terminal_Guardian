@@ -91,7 +91,7 @@ _tg() {
             reminder|reminders|remind) _tg_complete_words "add list delete check" ;;
             system|sys) _tg_complete_words "status cpu memory disk network processes" ;;
             alerts|alert) _tg_complete_words "list config check history ack test enable disable" ;;
-            ai)        _tg_complete_words "chat ask plan breakdown review explain-system models ps load unload use server" ;;
+            ai)        _tg_complete_words "chat ask add-task plan breakdown review explain-system models ps load unload use server" ;;
             report|reports) _tg_complete_words "daily weekly" ;;
             calendar|cal)
                 if [[ "$cur" == -* ]]; then _tg_complete_words "--day --week-start --help"
