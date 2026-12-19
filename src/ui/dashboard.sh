@@ -1960,7 +1960,17 @@ _tg_ui_render_subscreen() {
             fi
             if [[ "${_UI_AI_THINKING:-false}" == "true" ]]; then
                 chat_lines+=("  ${_UI_BOLD}${_UI_CYAN}${TG_AI_MODEL:-$cur_model}${_UI_RST}")
-                chat_lines+=("  ${_UI_DIM}Thinking…${_UI_RST}")
+                if [[ -n "${_UI_AI_STREAM_TEXT:-}" ]]; then
+                    local sline swrapped sfmt swrap_w=$(( mw - 6 ))
+                    (( swrap_w < 20 )) && swrap_w=20
+                    swrapped="$(printf '%s\n' "$_UI_AI_STREAM_TEXT" | fold -s -w "$swrap_w")"
+                    while IFS= read -r sline; do
+                        _tg_ui_ai_format_linev sfmt "$sline"
+                        chat_lines+=("  ${sfmt}")
+                    done <<< "$swrapped"
+                else
+                    chat_lines+=("  ${_UI_DIM}Thinking…${_UI_RST}")
+                fi
             fi
 
             if (( ${#chat_lines[@]} == 0 )); then
@@ -2628,7 +2638,7 @@ _tg_ui_prompt_ai() {
     fi
 
     local user_prompt context display_q=""
-    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false"
+    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false" _UI_AI_STREAM_TEXT=""
     if [[ "$mode" == "plan" ]]; then
         display_q="Plan my day"
         context="$(tg_ai_build_context 2>/dev/null || true)"
@@ -2658,10 +2668,37 @@ _tg_ui_prompt_ai() {
     fi
     _UI_AI_SCROLL=0
     _UI_AI_THINKING="true"
+    _UI_AI_STREAM_TEXT=""
     _tg_ui_render_screen 5 0
-    local reply
-    reply="$(tg_ollama_ask_quiet "$(tg_ai_prompt_system_guard)" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}")"
+    local reply="" sys_prompt
+    sys_prompt="$(tg_ai_prompt_system_guard)"
+    if declare -F tg_ollama_ask_stream >/dev/null 2>&1; then
+        local stream_file last_len=0 spid cur_chunk
+        stream_file="$(mktemp)"
+        tg_ollama_ask_stream "$sys_prompt" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}" > "$stream_file" &
+        spid=$!
+        while kill -0 "$spid" 2>/dev/null && [[ "${quit_requested:-false}" != "true" ]]; do
+            sleep 0.15
+            cur_chunk="$(cat "$stream_file" 2>/dev/null; printf 'x')"
+            cur_chunk="${cur_chunk%x}"
+            if (( ${#cur_chunk} != last_len )); then
+                last_len=${#cur_chunk}
+                _UI_AI_STREAM_TEXT="$cur_chunk"
+                _tg_ui_render_screen 5 0
+            fi
+        done
+        if [[ "${quit_requested:-false}" == "true" ]]; then
+            kill "$spid" 2>/dev/null || true
+        fi
+        wait "$spid" 2>/dev/null || true
+        reply="$(cat "$stream_file" 2>/dev/null; printf 'x')"
+        reply="${reply%x}"
+        rm -f "$stream_file"
+    else
+        reply="$(tg_ollama_ask_quiet "$sys_prompt" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}")"
+    fi
     _UI_AI_THINKING="false"
+    _UI_AI_STREAM_TEXT=""
     if [[ -n "$reply" ]]; then
         _UI_AI_LAST_REPLY="$reply"
         if declare -p _UI_AI_HISTORY >/dev/null 2>&1; then
@@ -3878,7 +3915,7 @@ EOF
     local search_query=""
     local _UI_AI_LAST_REPLY=""
     local -a _UI_AI_HISTORY=()
-    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false" _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
+    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false" _UI_AI_STREAM_TEXT="" _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
     local tick_counter=0 backend_ticks=0 diary_ticks=25
     local quit_requested="false"
     local key=""

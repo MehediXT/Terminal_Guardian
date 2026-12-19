@@ -353,3 +353,23 @@ CFG
     [[ "$top" == *"lines above latest"* ]]
     [[ "$rest" == *"AFTER_DOWN="* ]]
 }
+
+@test "AI screen renders streaming text inline before final commit" {
+    run env TG_UI_COLS=90 TG_UI_ROWS=22 TG_UI_COLOR=never bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors
+        _UI_CACHE_OUT="Online"$'\''\x1f'\''"lfm3:1.7b"$'\''\x1f'\''"lfm3:1.7b 1G"
+        _tg_ui_cached() { :; }
+        _DB_ONLINE="true" _DB_ACTIVE_BACKEND="sqlite" _BREAK_ACTIVE="false" _FOCUS_STATE="idle"
+        _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
+        _UI_AI_HISTORY=("user"$'\''\x1f'\''"hi")
+        _UI_AI_THINKING="true" _UI_AI_STREAM_TEXT="**Partial** reply so far"
+        _tg_ui_render_screen 5 0 "" false ""
+    ' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Partial reply so far"* ]]
+    [[ "$output" != *"**Partial**"* ]]
+    [[ "$output" != *"Thinking…"* ]]
+    [[ "$output" == *"Waiting for"* ]]
+}
