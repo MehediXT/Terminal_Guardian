@@ -27,16 +27,14 @@ Terminal Guardian (`tg`) is a keyboard- and mouse-driven terminal app written in
 
 ## What's new
 
-- **Mouse support**: click tabs to switch screens, click tasks to select (click again to mark done), click days in the diary, and use the scroll wheel (disable with `TG_UI_MOUSE=false`).
-- **New dashboard design**: rounded frame, tab bar, panel titles in the borders, and a status bar with key hints and the active AI model.
-- **Themes**: `default`, `nord`, `gruvbox` and `mono`. Press `T` or type `:theme nord`; the choice is saved.
-- **Daily diary**: write a page about your day in your own editor (`w` from any screen, or `tg diary write`) and rate it 1–10. Read old days on screen `8`, search them, see your mood trend and writing streak, and export everything to Markdown.
-- **Big calendar**: dashboard screen `7` is a full-screen month grid where every day box lists the tasks due that day. `tg calendar` prints a compact month in the CLI.
-- **Focus time your way**: any length from 1 to 600 minutes (`n`, `37`, `1h30`), presets (`pomodoro`, `deep`, …), ±5 / ±1 minute keys, and a large clock on the Focus screen.
-- **Real breaks**: a break timer starts after each session, with a long break every 4 sessions, a desktop notification and a sound when it ends.
-- **AI RAM control**: `tg ai ps | load | unload | use | server`, plus `m` / `L` / `U` keys on the AI screen.
-- **Smoother navigation**: holding `j`/`k` moves smoothly and stops the moment you let go. Screens draw 5–10× faster and without flicker.
-- **Config files** may now have comments after a value (`KEY="value"  # note`).
+- **Streaming AI chat (`5 AI`)**: persistent, scrollable conversation history (`j`/`k` or scroll wheel), live token streaming, inline Markdown (`#` headings, `**bold**`, `*italic*`, `` `code` ``), and an anchored in-panel composer (`Enter`/`p` or click `> `). Press `t` for the dedicated in-panel **Add a task** review view.
+- **Decluttered screens**: cleaner **Focus (`3`)** with formatted session history, two-column **Help (`?`)** keeping every shortcut visible, **Alerts (`A`)** with inline CPU/Mem/Disk threshold bars and deadline warning info, and **Diary (`8`)** with a single-line mood summary for more writing room.
+- **Mouse support**: click tabs, task rows, diary days, or the AI composer row, and scroll with the wheel (`TG_UI_MOUSE=false` to disable).
+- **Dashboard refresh**: rounded frame, balanced palette, wide-character border alignment (emoji, CJK, Bangla/Hindi), and compact footer truncation for long model aliases.
+- **Themes**: `default`, `nord`, `gruvbox` and `mono` (`T` or `:theme <name>`, saved automatically).
+- **Daily diary (`8`)**: editor-backed entries (`w` from any screen), 1–10 mood rating, 14-day trend, writing streak, search, reminders, and Markdown export.
+- **Calendar (`7`) & flexible focus**: full-screen month grid with task deadlines and mood markers; 1–600 min focus sessions, presets, automatic short/long breaks, sound, and notifications.
+- **AI RAM control**: `tg ai ps | load | unload | use | server`, plus `m` / `L` / `U` on the AI screen.
 
 ## Installation
 
@@ -229,7 +227,7 @@ tg diary remind 22:00                # evening reminder if today is still empty 
 
 **Evening reminder.** `tg diary remind 22:00` saves `TG_DIARY_REMIND_AT` in your config. After that time, if today's page has no text yet, you get one desktop notification per day ("Time for your diary"). It is checked by the background alerts timer (`tg alerts enable`, every 5 minutes) and every 30 seconds while the dashboard is open, where the status bar also says "press w".
 
-On the Diary screen (`8`), the left side lists your days with their mood dots and the right side shows the selected page. The top shows the last 30 days: average mood, how many great/good/okay/bad/awful days, a 14-day mood trend and your writing streak. Today appears at the top as "not written yet" until you write it.
+On the Diary screen (`8`), the left side lists your days with mood dots and the right side shows the selected page. A compact single-line summary at the top shows your 30-day average mood, 14-day trend, writing streak (and mood breakdown on wide terminals), leaving maximum room for reading. Today appears at the top as "not written yet" until you write it.
 
 ### Reminders (`tg reminder`)
 
@@ -242,6 +240,8 @@ Desktop reminders for tasks or free-form notes: `add`, `list`, `delete`, `check`
 ### Alerts (`tg alerts`)
 
 `check` evaluates CPU, memory and disk thresholds (with a cooldown), overdue and upcoming deadlines, due reminders and finished focus sessions, then sends `notify-send` desktop notifications. Also `history`, `ack`, `test`, `config`, and `enable`/`disable` for the systemd timer.
+
+On the Alerts screen (`A`), CPU, memory and disk appear on one status line with threshold progress bars on wide terminals, alongside cooldown, desktop notification and deadline-warning settings, followed by formatted recent alert events.
 
 ### Reports (`tg report`)
 
@@ -330,14 +330,16 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | `+` / `-`, `<` / `>` | Focus length ±5 min / ±1 min |
 | `p` | Next focus preset (Focus screen and Dashboard) |
 | `b` / `B` | Start a short / long break (`Space` skips a break and starts focusing) |
-| `t` | Choose the focus task (Focus screen) |
-| `h`/`l`, `j`/`k`, `[`/`]`, `t`, `a` | Day, week, month, today, add a task on that day (Calendar screen) |
+| `t` | Pick focus task (Focus screen); jump to today (Calendar); draft a task to review (AI screen) |
+| `h`/`l`, `j`/`k`, `[`/`]`, `a` | Day, week, month, add a task on that day (Calendar screen) |
 | `w` | Write today's diary page in your editor, from any screen (on the Calendar: the selected day) |
-| `j`/`k`, `e`/`Enter`, `m`, `d` | Diary screen: pick a day, edit it, set its mood (1–10), delete it |
+| `e`/`Enter`, `m`, `d` | Diary screen: edit selected day, set its mood (1–10), delete it |
 | `/`, `J`/`K`, `E` | Diary screen: search, scroll a long page, export to Markdown |
-| `p` / `P` | Ask the local AI / plan my day (AI screen) |
+| `Enter` / `p` / `P` | Ask the local AI (streams inline with persistent history) / plan my day (AI screen) |
+| `j`/`k` | Scroll chat history (AI screen) |
+| `c` | Clear chat history (AI screen); run an alert check (Alerts screen) |
 | `m`, `L` / `U` | Switch default model, load / unload it (AI screen; `U` also on the Dashboard) |
-| `c`, `k` | Run an alert check, acknowledge all alerts (Alerts screen) |
+| `k` | Acknowledge all alerts (Alerts screen) |
 | `T` | Next color theme (saved) |
 | `r` | Refresh now |
 | `:` | Command mode (see below) |
@@ -351,7 +353,8 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | Click a tab (row 2) | Switch to that screen |
 | Click a task row (Dashboard / Tasks) | Select it; click the selected row again to complete or reopen |
 | Click a day row (Diary) | Select that diary entry |
-| Scroll wheel up / down | Move selection (Dashboard / Tasks / Calendar / Diary list), or scroll entry text on the Diary right pane |
+| Click the composer row (AI) | Open the in-panel chat prompt |
+| Scroll wheel up / down | Move selection (Dashboard / Tasks / Calendar / Diary list), scroll chat history (AI), or scroll entry text on the Diary right pane |
 
 Hold `Shift` while dragging to select text in your terminal while mouse support is active.
 
@@ -473,7 +476,7 @@ Terminal_Guardian/
 │   ├── productivity/           # Tasks, categories, focus sessions, reminders, calendar, diary
 │   ├── monitor/                # CPU, memory, disk, network, processes
 │   ├── alerts/                 # Rules, checker, desktop notifications
-│   ├── ai/                     # Ollama client, prompts, context, assistant
+│   ├── ai/                     # Ollama client, prompts, context, task-tool, assistant
 │   ├── reports/                # Daily and weekly summaries
 │   └── ui/dashboard.sh         # Interactive TUI
 ├── database/
