@@ -283,3 +283,18 @@ CFG
     [[ "$output" == *"scroll:3"* ]]
     [[ "$output" == *"scroll_up:0"* ]]
 }
+
+@test "_tg_ui_prompt works without cursor_position under set -u" {
+    run bash -c '
+        set -euo pipefail
+        source "$1/src/ui/dashboard.sh"
+        set +e
+        _tg_ui_tty_raw() { :; }
+        _tg_ui_mouse_on() { :; }
+        _tg_ui_mouse_off() { :; }
+        ans=""
+        printf "hello\n" | { _tg_ui_prompt ans "Prompt: "; printf "ANS=%s\n" "$ans"; }
+    ' _ "$BATS_TEST_DIRNAME/.."
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ANS=hello"* ]]
+}

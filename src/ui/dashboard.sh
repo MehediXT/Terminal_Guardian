@@ -2305,7 +2305,7 @@ _UI_STTY_SAVED=""
 #   _tg_ui_prompt <var_name> <label> [cursor_position]
 _tg_ui_prompt() {
     local -n _reply=$1
-    local label="$2" cursor_position="${3:-}" scroll_mode temporary_emacs=false
+    local label="$2" cursor_position="${3:-}" scroll_mode="" temporary_emacs=false
     _reply=""
     _tg_ui_mouse_off
     tput cnorm 2>/dev/null || true
