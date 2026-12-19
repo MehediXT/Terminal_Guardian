@@ -105,6 +105,17 @@ tg_ollama_ask_quiet() {
         | jq -r '.message.content // empty' 2>/dev/null
 }
 
+# Streaming helper writing unbuffered reply chunks to stdout.
+tg_ollama_ask_stream() {
+    local system_prompt="$1" user_prompt="$2" max_time="${3:-120}"
+    local payload
+    payload="$(jq -cn --arg m "$TG_AI_MODEL" --arg s "$system_prompt" --arg p "$user_prompt" --arg k "${TG_OLLAMA_KEEP_ALIVE:-5m}" \
+        '{model: $m, stream: true, keep_alive: ($k | if test("^-?[0-9]+$") then tonumber else . end), messages: [{role: "system", content: $s}, {role: "user", content: $p}]}')" || return 1
+    curl -fsSN --max-time "$max_time" -H 'Content-Type: application/json' \
+        --data-binary @- "$(_tg_ollama_base)/api/chat" <<< "$payload" 2>/dev/null \
+        | jq --unbuffered -rj 'if .error then ("\n[error] " + .error) else (.message.content // empty) end' 2>/dev/null
+}
+
 # ---------------------------------------------------------------------------
 # Model memory management (load / unload / ps) and the Ollama server
 # ---------------------------------------------------------------------------

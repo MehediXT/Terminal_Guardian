@@ -283,3 +283,93 @@ CFG
     [[ "$output" == *"scroll:3"* ]]
     [[ "$output" == *"scroll_up:0"* ]]
 }
+
+@test "_tg_ui_prompt works without cursor_position under set -u" {
+    run bash -c '
+        set -euo pipefail
+        source "$1/src/ui/dashboard.sh"
+        set +e
+        _tg_ui_tty_raw() { :; }
+        _tg_ui_mouse_on() { :; }
+        _tg_ui_mouse_off() { :; }
+        ans=""
+        printf "hello\n" | { _tg_ui_prompt ans "Prompt: "; printf "ANS=%s\n" "$ans"; }
+    ' _ "$BATS_TEST_DIRNAME/.."
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ANS=hello"* ]]
+}
+
+@test "AI screen renders anchored composer and formats markdown replies" {
+    run env TG_UI_COLS=100 TG_UI_ROWS=26 TG_UI_COLOR=never bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors
+        _UI_CACHE_OUT="Online"$'\''\x1f'\''"lfm3:1.7b"$'\''\x1f'\''"lfm3:1.7b 1G"
+        _tg_ui_cached() { :; }
+        _DB_ONLINE="true" _DB_ACTIVE_BACKEND="sqlite" _BREAK_ACTIVE="false" _FOCUS_STATE="idle"
+        _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
+        _UI_AI_HISTORY=("user"$'\''\x1f'\''"which task first?" "assistant"$'\''\x1f'\''"**#19** Review \`notes\`")
+        _tg_ui_render_screen 5 0 "" false ""
+    ' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"You"* ]]
+    [[ "$output" == *"which task first?"* ]]
+    [[ "$output" == *"#19 Review notes"* ]]
+    [[ "$output" != *"**#19**"* ]]
+    [[ "$output" == *"> Ask anything…"* ]]
+}
+
+@test "AI screen keeps multi-turn history and scrolls up/down" {
+    run env TG_UI_COLS=90 TG_UI_ROWS=22 TG_UI_COLOR=never bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors
+        _UI_CACHE_OUT="Online"$'\''\x1f'\''"lfm3:1.7b"$'\''\x1f'\''"lfm3:1.7b 1G"
+        _tg_ui_cached() { :; }
+        _DB_ONLINE="true" _DB_ACTIVE_BACKEND="sqlite" _BREAK_ACTIVE="false" _FOCUS_STATE="idle"
+        active_view="5" _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
+        _UI_AI_HISTORY=(
+            "user"$'\''\x1f'\''"FIRST_QUESTION"
+            "assistant"$'\''\x1f'\''"FIRST_REPLY"
+            "user"$'\''\x1f'\''"SECOND_QUESTION"
+            "assistant"$'\''\x1f'\''"$(printf "line %s\n" 1 2 3 4 5 6 7 8 9 10 11 12)LATEST_REPLY"
+        )
+        _tg_ui_render_screen 5 0 "" false ""
+        echo "===SCROLLED==="
+        _UI_AI_SCROLL=20
+        _tg_ui_render_screen 5 0 "" false ""
+        echo "===WHEEL==="
+        _tg_ui_handle_move DOWN
+        _tg_ui_handle_move DOWN
+        echo "AFTER_DOWN=$_UI_AI_SCROLL"
+    ' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    local bottom="${output%%===SCROLLED===*}"
+    local rest="${output#*===SCROLLED===}"
+    local top="${rest%%===WHEEL===*}"
+    [[ "$bottom" == *"LATEST_REPLY"* ]]
+    [[ "$top" == *"FIRST_QUESTION"* ]]
+    [[ "$top" == *"FIRST_REPLY"* ]]
+    [[ "$top" == *"lines above latest"* ]]
+    [[ "$rest" == *"AFTER_DOWN="* ]]
+}
+
+@test "AI screen renders streaming text inline before final commit" {
+    run env TG_UI_COLS=90 TG_UI_ROWS=22 TG_UI_COLOR=never bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors
+        _UI_CACHE_OUT="Online"$'\''\x1f'\''"lfm3:1.7b"$'\''\x1f'\''"lfm3:1.7b 1G"
+        _tg_ui_cached() { :; }
+        _DB_ONLINE="true" _DB_ACTIVE_BACKEND="sqlite" _BREAK_ACTIVE="false" _FOCUS_STATE="idle"
+        _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
+        _UI_AI_HISTORY=("user"$'\''\x1f'\''"hi")
+        _UI_AI_THINKING="true" _UI_AI_STREAM_TEXT="**Partial** reply so far"
+        _tg_ui_render_screen 5 0 "" false ""
+    ' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Partial reply so far"* ]]
+    [[ "$output" != *"**Partial**"* ]]
+    [[ "$output" != *"Thinking…"* ]]
+    [[ "$output" == *"Waiting for"* ]]
+}

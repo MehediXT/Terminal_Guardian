@@ -1879,53 +1879,137 @@ _tg_ui_render_subscreen() {
             IFS=$'\x1f' read -r ollama_status models_list loaded_list <<< "$_UI_CACHE_OUT"
             local st_col="$_UI_GREEN"
             [[ "$ollama_status" != Online* ]] && st_col="$_UI_YELLOW"
-            out_lines+=("  ${_UI_DIM}Server ${_UI_RST}  ${st_col}● ${ollama_status:-unknown}${_UI_RST}  ${_UI_DIM}${TG_OLLAMA_HOST:-http://127.0.0.1:11434}${_UI_RST}")
-            out_lines+=("  ${_UI_DIM}Default${_UI_RST}  ${_UI_ACCENT}◆ ${TG_OLLAMA_MODEL:-auto (first installed)}${_UI_RST}  ${_UI_DIM}keeps RAM for ${TG_OLLAMA_KEEP_ALIVE:-5m} after use${_UI_RST}")
-            out_lines+=("")
-            if [[ -n "${models_list// /}" ]]; then
-                out_lines+=("  ${_UI_BOLD}Installed models${_UI_RST}")
-                local mname in_ram mline
-                for mname in $models_list; do
-                    in_ram=""
-                    local entry
-                    local IFS_SAVE="$IFS"; IFS=','
+            local cur_model="${TG_OLLAMA_MODEL:-auto}"
+            local in_ram="" entry mname model_count=0 other_models=""
+            local IFS_SAVE="$IFS"
+            for mname in $models_list; do
+                model_count=$(( model_count + 1 ))
+                if [[ -z "$in_ram" ]]; then
+                    IFS=','
                     for entry in $loaded_list; do
-                        [[ "${entry%% *}" == "$mname" ]] && in_ram="${entry#* }"
+                        [[ "${entry%% *}" == "$mname" ]] && {
+                            if [[ "$mname" == "$cur_model" || "$mname" == "${cur_model}:latest" || "$cur_model" == "auto" ]]; then
+                                in_ram="${entry#* }"
+                            fi
+                        }
                     done
                     IFS="$IFS_SAVE"
-                    if [[ "$mname" == "${TG_OLLAMA_MODEL:-}" || "$mname" == "${TG_OLLAMA_MODEL:-}:latest" ]]; then
-                        mline="    ${_UI_ACCENT}◆ ${mname}${_UI_RST} ${_UI_DIM}default${_UI_RST}"
+                fi
+                other_models+="${other_models:+, }${mname}"
+            done
+            IFS="$IFS_SAVE"
+            local hdr="  ${st_col}● ${ollama_status:-unknown}${_UI_RST}  ${_UI_ACCENT}◆ ${cur_model}${_UI_RST}"
+            if [[ -n "$in_ram" ]]; then
+                hdr+="  ${_UI_YELLOW}● in RAM ${in_ram}${_UI_RST}"
+            else
+                hdr+="  ${_UI_DIM}○ not loaded${_UI_RST}"
+            fi
+            hdr+="  ${_UI_DIM}keeps ${TG_OLLAMA_KEEP_ALIVE:-5m}${_UI_RST}"
+            out_lines+=("$hdr")
+            if (( model_count > 1 )); then
+                out_lines+=("  ${_UI_DIM}Models: ${other_models}${_UI_RST}")
+            fi
+            if [[ -n "${TG_OLLAMA_MODEL:-}" && -n "${models_list// /}" && " $models_list " != *" ${TG_OLLAMA_MODEL} "* && " $models_list " != *" ${TG_OLLAMA_MODEL}:latest "* ]]; then
+                out_lines+=("  ${_UI_YELLOW}Configured model is not installed: ollama pull ${TG_OLLAMA_MODEL}${_UI_RST}")
+            fi
+
+            local ai_rule
+            _tg_ui_rulev ai_rule "─" "$(( mw - 4 ))"
+            out_lines+=("  ${_UI_BORDER}${ai_rule}${_UI_RST}")
+
+            # Reserve 2 rows at the bottom of the panel for the divider + input box.
+            local chat_rows=$(( body_rows - ${#out_lines[@]} - 2 ))
+            (( chat_rows < 1 )) && chat_rows=1
+            local -a chat_lines=()
+            local hist_count=0
+            if declare -p _UI_AI_HISTORY >/dev/null 2>&1; then
+                hist_count=${#_UI_AI_HISTORY[@]}
+            fi
+            if (( hist_count > 0 )); then
+                local hi hrole htext hline hwrapped hfmt wrap_w=$(( mw - 6 ))
+                (( wrap_w < 20 )) && wrap_w=20
+                for (( hi = 0; hi < hist_count; hi++ )); do
+                    hrole="${_UI_AI_HISTORY[hi]%%$'\x1f'*}"
+                    htext="${_UI_AI_HISTORY[hi]#*$'\x1f'}"
+                    if [[ "$hrole" == "user" ]]; then
+                        chat_lines+=("  ${_UI_BOLD}${_UI_ACCENT}You${_UI_RST}")
+                        hwrapped="$(printf '%s\n' "$htext" | fold -s -w "$wrap_w")"
+                        while IFS= read -r hline; do
+                            chat_lines+=("  ${_UI_WHITE}${hline}${_UI_RST}")
+                        done <<< "$hwrapped"
                     else
-                        mline="    ${_UI_DIM}◇${_UI_RST} ${mname}"
+                        chat_lines+=("  ${_UI_BOLD}${_UI_CYAN}${cur_model}${_UI_RST}")
+                        hwrapped="$(printf '%s\n' "$htext" | fold -s -w "$wrap_w")"
+                        while IFS= read -r hline; do
+                            _tg_ui_ai_format_linev hfmt "$hline"
+                            chat_lines+=("  ${hfmt}")
+                        done <<< "$hwrapped"
                     fi
-                    if [[ -n "$in_ram" ]]; then
-                        mline+="  ${_UI_YELLOW}● in RAM ${in_ram}${_UI_RST}"
-                    else
-                        mline+="  ${_UI_DIM}○ not loaded${_UI_RST}"
-                    fi
-                    out_lines+=("$mline")
+                    chat_lines+=("")
                 done
-                if [[ -n "${TG_OLLAMA_MODEL:-}" && " $models_list " != *" ${TG_OLLAMA_MODEL} "* && " $models_list " != *" ${TG_OLLAMA_MODEL}:latest "* ]]; then
-                    out_lines+=("    ${_UI_YELLOW}Configured model is not installed: ollama pull ${TG_OLLAMA_MODEL}${_UI_RST}")
+            elif [[ -n "${_UI_AI_LAST_REPLY:-}" ]]; then
+                chat_lines+=("  ${_UI_BOLD}${_UI_CYAN}${cur_model}${_UI_RST}")
+                local rline wrapped rfmt wrap_w=$(( mw - 6 ))
+                (( wrap_w < 20 )) && wrap_w=20
+                wrapped="$(printf '%s\n' "$_UI_AI_LAST_REPLY" | fold -s -w "$wrap_w")"
+                while IFS= read -r rline; do
+                    _tg_ui_ai_format_linev rfmt "$rline"
+                    chat_lines+=("  ${rfmt}")
+                done <<< "$wrapped"
+                chat_lines+=("")
+            fi
+            if [[ "${_UI_AI_THINKING:-false}" == "true" ]]; then
+                chat_lines+=("  ${_UI_BOLD}${_UI_CYAN}${TG_AI_MODEL:-$cur_model}${_UI_RST}")
+                if [[ -n "${_UI_AI_STREAM_TEXT:-}" ]]; then
+                    local sline swrapped sfmt swrap_w=$(( mw - 6 ))
+                    (( swrap_w < 20 )) && swrap_w=20
+                    swrapped="$(printf '%s\n' "$_UI_AI_STREAM_TEXT" | fold -s -w "$swrap_w")"
+                    while IFS= read -r sline; do
+                        _tg_ui_ai_format_linev sfmt "$sline"
+                        chat_lines+=("  ${sfmt}")
+                    done <<< "$swrapped"
+                else
+                    chat_lines+=("  ${_UI_DIM}Thinking…${_UI_RST}")
                 fi
             fi
-            out_lines+=("")
-            if [[ -n "${_UI_AI_LAST_REPLY:-}" ]]; then
-                out_lines+=("  ${_UI_BOLD}Last answer${_UI_RST}")
-                local rline wrapped
-                wrapped="$(printf '%s\n' "$_UI_AI_LAST_REPLY" | fold -s -w "$(( mw - 4 ))")"
-                local max_reply=$(( body_rows - ${#out_lines[@]} ))
-                local n=0
-                while IFS= read -r rline; do
-                    (( n >= max_reply )) && break
-                    out_lines+=("  ${rline}")
-                    n=$(( n + 1 ))
-                done <<< "$wrapped"
+
+            if (( ${#chat_lines[@]} == 0 )); then
+                out_lines+=("")
+                out_lines+=("  ${_UI_DIM}Ask about your tasks, plan today, or draft a task to review.${_UI_RST}")
+                out_lines+=("  ${_UI_KEY}p${_UI_RST} Ask   ${_UI_KEY}t${_UI_RST} Add a task   ${_UI_KEY}P${_UI_RST} Plan your day")
             else
-                out_lines+=("  ${_UI_KEY}p${_UI_RST} Ask AI   ${_UI_KEY}t${_UI_RST} Add a task   ${_UI_KEY}P${_UI_RST} Plan your day")
-                out_lines+=("  ${_UI_DIM}AI drafts a task; it is only saved after you approve it.${_UI_RST}")
+                local max_scroll=0 start=0 ci
+                if (( ${#chat_lines[@]} > chat_rows )); then
+                    max_scroll=$(( ${#chat_lines[@]} - chat_rows ))
+                fi
+                (( _UI_AI_SCROLL > max_scroll )) && _UI_AI_SCROLL=$max_scroll
+                (( _UI_AI_SCROLL < 0 )) && _UI_AI_SCROLL=0
+                start=$(( max_scroll - _UI_AI_SCROLL ))
+                for (( ci = start; ci < start + chat_rows && ci < ${#chat_lines[@]}; ci++ )); do
+                    out_lines+=("${chat_lines[ci]}")
+                done
             fi
-            _tg_ui_subscreen_footer "$mw" "$body_rows" "p Ask|t Add AI task|P Plan my day|m Switch model|L Load|U Unload (free RAM)|c Clear|q Back" out_lines
+
+            # Anchor the divider + composer at the bottom inside the panel.
+            while (( ${#out_lines[@]} < body_rows - 2 )); do
+                out_lines+=("")
+            done
+            out_lines+=("  ${_UI_BORDER}${ai_rule}${_UI_RST}")
+            if [[ "${_UI_AI_CHAT_INPUT:-false}" == "true" ]]; then
+                # _tg_ui_prompt_ai places the input cursor on this row.
+                out_lines+=("  ${_UI_KEY}> ${_UI_RST}")
+                _UI_HINT="Enter Send|Blank Enter Cancel"
+            elif [[ "${_UI_AI_THINKING:-false}" == "true" ]]; then
+                out_lines+=("  ${_UI_DIM}> Waiting for ${TG_AI_MODEL:-$cur_model}…${_UI_RST}")
+                _UI_HINT="Waiting for local model..."
+            elif (( _UI_AI_SCROLL > 0 )); then
+                out_lines+=("  ${_UI_DIM}> Ask anything…  (↑ ${_UI_AI_SCROLL} lines above latest · j/k Scroll · Enter/p Ask)${_UI_RST}")
+                _UI_HINT="j/k Scroll|Enter/p Ask|t Add AI task|P Plan my day|c Clear|q Back"
+            else
+                out_lines+=("  ${_UI_DIM}> Ask anything…  (Enter/p Ask · t Task · P Plan)${_UI_RST}")
+                _UI_HINT="Enter/p Ask|t Add AI task|P Plan my day|j/k Scroll|m Switch model|L Load|U Unload|c Clear|q Back"
+            fi
+            _UI_AI_INPUT_ROW=$(( 3 + body_rows ))
             ;;
         6)
             _UI_PANEL_TITLE="Reports"
@@ -2305,7 +2389,7 @@ _UI_STTY_SAVED=""
 #   _tg_ui_prompt <var_name> <label> [cursor_position]
 _tg_ui_prompt() {
     local -n _reply=$1
-    local label="$2" cursor_position="${3:-}" scroll_mode temporary_emacs=false
+    local label="$2" cursor_position="${3:-}" scroll_mode="" temporary_emacs=false
     _reply=""
     _tg_ui_mouse_off
     tput cnorm 2>/dev/null || true
@@ -2510,7 +2594,29 @@ _tg_ui_ai_add_task() {
     _tg_ui_run_action tg_ai_task_commit "$proposal"
 }
 
-# Ask the local model; mode "ask" prompts for a question, "plan" plans the day.
+# Render simple inline Markdown (**bold**, `code`, # headings) safely for AI chat.
+_tg_ui_ai_format_linev() {
+    local -n _afl_out=$1
+    local s="$2"
+    if [[ "$s" =~ ^#{1,3}[[:space:]]+(.+)$ ]]; then
+        _afl_out="${_UI_BOLD}${_UI_ACCENT}${BASH_REMATCH[1]}${_UI_RST}"
+        return 0
+    fi
+    local m inner
+    while [[ "$s" =~ \*\*([^*]+)\*\* ]]; do
+        m="${BASH_REMATCH[0]}"
+        inner="${BASH_REMATCH[1]}"
+        s="${s/"$m"/"${_UI_BOLD}${inner}${_UI_RST}"}"
+    done
+    while [[ "$s" =~ \`([^\`]+)\` ]]; do
+        m="${BASH_REMATCH[0]}"
+        inner="${BASH_REMATCH[1]}"
+        s="${s/"$m"/"${_UI_ACCENT}${inner}${_UI_RST}"}"
+    done
+    _afl_out="$s"
+}
+
+# Ask the local model; mode "ask" prompts inside the AI panel, "plan" plans the day.
 _tg_ui_prompt_ai() {
     local mode="${1:-ask}"
     if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
@@ -2531,23 +2637,74 @@ _tg_ui_prompt_ai() {
         return 1
     fi
 
-    local user_prompt context
-    context="$(tg_ai_build_context 2>/dev/null || true)"
+    local user_prompt context display_q=""
+    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false" _UI_AI_STREAM_TEXT=""
     if [[ "$mode" == "plan" ]]; then
+        display_q="Plan my day"
+        context="$(tg_ai_build_context 2>/dev/null || true)"
         user_prompt="$(tg_ai_prompt_plan "$context")"
     else
-        local question
-        _tg_ui_prompt question "Ask AI ($TG_AI_MODEL): "
+        local rows cols body_rows input_row prompt='> ' question=""
+        _UI_AI_CHAT_INPUT="true"
+        _tg_ui_render_screen 5 0
+        (( _UI_TERM_COLS >= _UI_MIN_COLS && _UI_TERM_ROWS >= _UI_MIN_ROWS )) || return 1
+        _tg_ui_get_terminal_size rows cols
+        body_rows=$(( rows - 5 ))
+        (( body_rows < 12 )) && body_rows=12
+        input_row=$(( 3 + body_rows ))
+        if [[ -n "$_UI_KEY" ]]; then
+            prompt=$'\001'"${_UI_KEY}"$'\002''> '$'\001'"${_UI_RST}"$'\002'
+        fi
+        _tg_ui_prompt question "$prompt" $'\033['"${input_row}"';5H'
+        _UI_AI_CHAT_INPUT="false"
         [[ -z "${question//[[:space:]]/}" ]] && { _UI_STATUS_MSG="Cancelled."; return 0; }
+        display_q="$question"
+        context="$(tg_ai_build_context 2>/dev/null || true)"
         user_prompt="$context"$'\n\n'"Question: $question"
     fi
 
-    printf '\r\033[K%sThinking with %s...%s' "$_UI_DIM" "$TG_AI_MODEL" "$_UI_RST"
-    local reply
-    reply="$(tg_ollama_ask_quiet "$(tg_ai_prompt_system_guard)" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}")"
+    if declare -p _UI_AI_HISTORY >/dev/null 2>&1; then
+        _UI_AI_HISTORY+=("user"$'\x1f'"$display_q")
+    fi
+    _UI_AI_SCROLL=0
+    _UI_AI_THINKING="true"
+    _UI_AI_STREAM_TEXT=""
+    _tg_ui_render_screen 5 0
+    local reply="" sys_prompt
+    sys_prompt="$(tg_ai_prompt_system_guard)"
+    if declare -F tg_ollama_ask_stream >/dev/null 2>&1; then
+        local stream_file last_len=0 spid cur_chunk
+        stream_file="$(mktemp)"
+        tg_ollama_ask_stream "$sys_prompt" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}" > "$stream_file" &
+        spid=$!
+        while kill -0 "$spid" 2>/dev/null && [[ "${quit_requested:-false}" != "true" ]]; do
+            sleep 0.15
+            cur_chunk="$(cat "$stream_file" 2>/dev/null; printf 'x')"
+            cur_chunk="${cur_chunk%x}"
+            if (( ${#cur_chunk} != last_len )); then
+                last_len=${#cur_chunk}
+                _UI_AI_STREAM_TEXT="$cur_chunk"
+                _tg_ui_render_screen 5 0
+            fi
+        done
+        if [[ "${quit_requested:-false}" == "true" ]]; then
+            kill "$spid" 2>/dev/null || true
+        fi
+        wait "$spid" 2>/dev/null || true
+        reply="$(cat "$stream_file" 2>/dev/null; printf 'x')"
+        reply="${reply%x}"
+        rm -f "$stream_file"
+    else
+        reply="$(tg_ollama_ask_quiet "$sys_prompt" "$user_prompt" "${TG_OLLAMA_TIMEOUT:-120}")"
+    fi
+    _UI_AI_THINKING="false"
+    _UI_AI_STREAM_TEXT=""
     if [[ -n "$reply" ]]; then
         _UI_AI_LAST_REPLY="$reply"
-        _UI_STATUS_MSG="AI replied."
+        if declare -p _UI_AI_HISTORY >/dev/null 2>&1; then
+            _UI_AI_HISTORY+=("assistant"$'\x1f'"$reply")
+        fi
+        _UI_STATUS_MSG=""
     else
         _UI_STATUS_MSG="No reply from Ollama at ${TG_OLLAMA_HOST}."
     fi
@@ -2934,6 +3091,12 @@ _tg_ui_handle_move() {
     esac
     _tg_ui_drain_moves dy dx
 
+    if [[ "$active_view" == "5" ]]; then
+        (( dy == 0 )) && return 0
+        _UI_AI_SCROLL=$(( _UI_AI_SCROLL - dy ))
+        (( _UI_AI_SCROLL < 0 )) && _UI_AI_SCROLL=0
+        return 0
+    fi
     if [[ "$active_view" == "7" ]]; then
         _tg_ui_cal_shift_days $(( dy * 7 + dx ))
         return 0
@@ -3670,6 +3833,13 @@ _tg_ui_handle_mouse() {
         fi
         return 0
     fi
+
+    # Click the bottom composer row in AI view (5) to ask a question.
+    if [[ "$active_view" == "5" ]] && (( _UI_AI_INPUT_ROW > 0 && my == _UI_AI_INPUT_ROW )); then
+        _tg_ui_prompt_ai ask
+        _tg_ui_flush_input
+        return 0
+    fi
 }
 
 # Discard keys typed while the UI was busy (e.g. waiting on the AI).
@@ -3744,6 +3914,8 @@ EOF
     local show_all_tasks="false"
     local search_query=""
     local _UI_AI_LAST_REPLY=""
+    local -a _UI_AI_HISTORY=()
+    local _UI_AI_CHAT_INPUT="false" _UI_AI_THINKING="false" _UI_AI_STREAM_TEXT="" _UI_AI_SCROLL=0 _UI_AI_INPUT_ROW=0
     local tick_counter=0 backend_ticks=0 diary_ticks=25
     local quit_requested="false"
     local key=""
@@ -3912,6 +4084,9 @@ EOF
                     local eday
                     _tg_ui_diary_selected_date eday
                     _tg_ui_diary_write "$eday"
+                elif [[ "$active_view" == "5" && "$key" == "" ]]; then
+                    _tg_ui_prompt_ai ask
+                    _tg_ui_flush_input
                 fi
                 ;;
             i)
@@ -4077,6 +4252,8 @@ EOF
             c)
                 if [[ "$active_view" == "5" ]]; then
                     _UI_AI_LAST_REPLY=""
+                    _UI_AI_HISTORY=()
+                    _UI_AI_SCROLL=0
                 elif [[ "$active_view" == "A" ]] && declare -F tg_load_module >/dev/null 2>&1; then
                     tg_load_module "monitor/cpu.sh"; tg_load_module "monitor/memory.sh"
                     tg_load_module "monitor/disk.sh"; tg_load_module "monitor/processes.sh"
