@@ -1817,6 +1817,59 @@ _tg_ui_render_subscreen() {
             ;;
         5)
             _UI_PANEL_TITLE="AI Assistant ${_UI_DIM}Ollama"
+            if [[ -n "${_UI_AI_TASK_STAGE:-}" ]]; then
+                _UI_PANEL_TITLE="AI Assistant ${_UI_DIM}· Add a task"
+                case "$_UI_AI_TASK_STAGE" in
+                    input)
+                        out_lines+=("" "  ${_UI_ACCENT}01  Describe the task${_UI_RST}")
+                        out_lines+=("  ${_UI_DIM}You'll review the title and due date before anything is saved.${_UI_RST}")
+                        # _tg_ui_ai_add_task places the input cursor on this row.
+                        out_lines+=("  ${_UI_KEY}> ${_UI_RST}" "")
+                        out_lines+=("  ${_UI_DIM}Try: Remind me tomorrow to update my GPU driver.${_UI_RST}")
+                        _UI_HINT="Enter Draft|Blank Enter Cancel"
+                        ;;
+                    loading)
+                        out_lines+=("" "  ${_UI_CYAN}Drafting your task…${_UI_RST}")
+                        out_lines+=("  ${_UI_DIM}Nothing has been saved.${_UI_RST}")
+                        ;;
+                    confirm)
+                        out_lines+=("" "  ${_UI_ACCENT}02  Review the draft${_UI_RST}   ${_UI_DIM}Not saved${_UI_RST}" "")
+                        local part remaining="$_UI_AI_TASK_TITLE" field="Task"
+                        local part_width split width_limit=$((mw - 10)) before_space value_color
+                        (( width_limit > 64 )) && width_limit=64
+                        # Wrap to available display columns rather than cutting
+                        # all titles after the same number of characters.
+                        while [[ -n "$remaining" ]]; do
+                            split=${#remaining}
+                            (( split > width_limit )) && split=$width_limit
+                            part="${remaining:0:split}"
+                            _tg_ui_widthv part_width "$part"
+                            while (( part_width > width_limit )); do
+                                split=$(( split - 1 ))
+                                part="${remaining:0:split}"
+                                _tg_ui_widthv part_width "$part"
+                            done
+                            if [[ "$split" -lt "${#remaining}" && "${remaining:split:1}" != " " && "$part" == *" "* ]]; then
+                                before_space="${part% *}"
+                                if (( ${#before_space} >= split / 2 )); then
+                                    part="$before_space"
+                                    split=${#part}
+                                fi
+                            fi
+                            out_lines+=("  ${_UI_DIM}${field}${_UI_RST}  ${_UI_WHITE}${part}${_UI_RST}")
+                            field="    "
+                            remaining="${remaining:split}"
+                            remaining="${remaining#"${remaining%%[! ]*}"}"
+                        done
+                        value_color="$_UI_DIM"
+                        [[ -n "$_UI_AI_TASK_DUE" ]] && value_color="$_UI_CYAN"
+                        out_lines+=("  ${_UI_DIM}Due ${_UI_RST}  ${value_color}${_UI_AI_TASK_DUE:-No due date}${_UI_RST}" "")
+                        out_lines+=("  ${_UI_GREEN}[y]${_UI_RST} Save task    ${_UI_KEY}[Enter / Esc]${_UI_RST} Cancel")
+                        _UI_HINT="y Save task|Enter/Esc Cancel"
+                        ;;
+                esac
+                return 0
+            fi
             _tg_ui_cached "ollama" 15 _tg_ui_q_ollama
             local ollama_status models_list loaded_list
             IFS=$'\x1f' read -r ollama_status models_list loaded_list <<< "$_UI_CACHE_OUT"
@@ -1865,7 +1918,8 @@ _tg_ui_render_subscreen() {
                     n=$(( n + 1 ))
                 done <<< "$wrapped"
             else
-                out_lines+=("  ${_UI_DIM}Press ${_UI_KEY}p${_UI_DIM} to ask anything or ${_UI_KEY}P${_UI_DIM} to plan your day. Answers stay local and are never executed.${_UI_RST}")
+                out_lines+=("  ${_UI_KEY}p${_UI_RST} Ask AI   ${_UI_KEY}t${_UI_RST} Add a task   ${_UI_KEY}P${_UI_RST} Plan your day")
+                out_lines+=("  ${_UI_DIM}AI drafts a task; it is only saved after you approve it.${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" "p Ask|t Add AI task|P Plan my day|m Switch model|L Load|U Unload (free RAM)|c Clear|q Back" out_lines
             ;;
@@ -2214,16 +2268,31 @@ _tg_ui_render_screen() {
 
 _UI_STTY_SAVED=""
 
-# Read a line from the user on the status line with echo and cursor restored.
-#   _tg_ui_prompt <var_name> <label>
+# Read a line on the status line, or at an explicit screen position.
+#   _tg_ui_prompt <var_name> <label> [cursor_position]
 _tg_ui_prompt() {
     local -n _reply=$1
-    local label="$2"
+    local label="$2" cursor_position="${3:-}" scroll_mode temporary_emacs=false
     _reply=""
     tput cnorm 2>/dev/null || true
     [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
-    printf '\r\033[K'
+    if [[ -n "$cursor_position" ]]; then
+        # Prevent a long input from wrapping over the panel's help and footer.
+        if [[ ! -o emacs && ! -o vi ]]; then
+            set -o emacs
+            temporary_emacs=true
+        fi
+        scroll_mode="$(bind -v | grep '^set horizontal-scroll-mode ')"
+        bind 'set horizontal-scroll-mode on'
+        printf '%s' "$cursor_position"
+    else
+        printf '\r\033[K'
+    fi
     IFS= read -r -e -p "$label" _reply || _reply=""
+    if [[ -n "$scroll_mode" ]]; then
+        bind "$scroll_mode"
+    fi
+    [[ "$temporary_emacs" == false ]] || set +o emacs
     _tg_ui_tty_raw
     tput civis 2>/dev/null || true
 }
@@ -2366,20 +2435,39 @@ _tg_ui_ai_add_task() {
         _UI_STATUS_MSG="AI task tools unavailable."
         return 1
     fi
-    local request proposal preview answer
-    _tg_ui_prompt request "Describe one task to add: "
+    local request proposal answer
+    local _UI_AI_TASK_STAGE=input _UI_AI_TASK_TITLE="" _UI_AI_TASK_DUE=""
+    _tg_ui_render_screen 5 0
+    (( _UI_TERM_COLS >= _UI_MIN_COLS && _UI_TERM_ROWS >= _UI_MIN_ROWS )) || return 1
+    # Readline needs nonprinting markers around the themed prompt.
+    local prompt='> '
+    if [[ -n "$_UI_KEY" ]]; then
+        prompt=$'\001'"${_UI_KEY}"$'\002''> '$'\001'"${_UI_RST}"$'\002'
+    fi
+    _tg_ui_prompt request "$prompt" $'\033[7;5H'
     if [[ -z "${request//[[:space:]]/}" ]]; then
         _UI_STATUS_MSG="Cancelled. Nothing was added."
         return 0
     fi
-    printf '\r\033[KDrafting a task…'
+    _UI_AI_TASK_STAGE=loading
+    _tg_ui_render_screen 5 0
     if ! proposal="$(tg_ai_task_propose "$request" 2>/dev/null)"; then
         _UI_STATUS_MSG="No task draft. Check that your local model supports tools."
         return 1
     fi
     _tg_ui_flush_input
-    preview="$(tg_ai_task_preview "$proposal")" || return 1
-    _tg_ui_prompt answer "$preview"
+    _UI_AI_TASK_TITLE="$(jq -r .title <<< "$proposal")" || return 1
+    _UI_AI_TASK_DUE="$(jq -r .due_date <<< "$proposal")" || return 1
+    _UI_AI_TASK_STAGE=confirm
+    _tg_ui_render_screen 5 0
+    (( _UI_TERM_COLS >= _UI_MIN_COLS && _UI_TERM_ROWS >= _UI_MIN_ROWS )) || return 1
+    while [[ "${quit_requested:-false}" != true ]]; do
+        _tg_ui_read_key answer
+        case "$answer" in
+            y|Y|n|N|ESC|"") break ;;
+        esac
+    done
+    [[ "${quit_requested:-false}" == true ]] && return 1
     if [[ "$answer" != [yY] ]]; then
         _UI_STATUS_MSG="Cancelled. Nothing was added."
         return 0
