@@ -54,7 +54,7 @@ _tg_ui_init_colors() {
     case "$theme" in
         nord)    pal=(110 108 109 222 174 111 255 253 60 237 236) ;;
         gruvbox) pal=(214 142 108 214 167 109 223 246 239 237 235) ;;
-        *)       pal=(114 114 80 221 203 75 255 250 242 237 235) ;;
+        *)       pal=(147 114 80 222 210 111 255 251 60 237 235) ;;
     esac
     local muted border
     muted="$(_tg_ui_color_index "${TG_UI_MUTED_COLOR:-}" "${pal[7]}")"
@@ -1185,16 +1185,16 @@ _tg_ui_bigclockv() {
 
 # Box rows. Split: "│ L │ R │"; full width: "│ C │".
 _tg_ui_row2() {
-    local lp rp
-    _tg_ui_padv lp "$1" "$3"
-    _tg_ui_padv rp "$2" "$4"
-    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${lp} ${_UI_BORDER}│${_UI_RST} ${rp} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
+    local lp rp gutter="${5:-}"
+    _tg_ui_padv lp "$1" "$(( $3 - 2 * ${#gutter} ))"
+    _tg_ui_padv rp "$2" "$(( $4 - 2 * ${#gutter} ))"
+    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${gutter}${lp}${gutter} ${_UI_BORDER}│${_UI_RST} ${gutter}${rp}${gutter} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
 }
 
 _tg_ui_row1() {
-    local cp
-    _tg_ui_padv cp "$1" "$2"
-    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${cp} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
+    local cp gutter="${3:-}"
+    _tg_ui_padv cp "$1" "$(( $2 - 2 * ${#gutter} ))"
+    _UI_FRAME+="${_UI_BORDER}│${_UI_RST} ${gutter}${cp}${gutter} ${_UI_BORDER}│${_UI_RST}"$'\033[K\n'
 }
 
 # Highlight a whole row: re-apply the selection background after every reset
@@ -1445,11 +1445,11 @@ _tg_ui_build_focus_panel() {
 
     local pct=0 bar=""
     (( _FOCUS_SESSION_MIN > 0 )) && pct=$(( 100 * _FOCUS_ELAPSED_SEC / (_FOCUS_SESSION_MIN * 60) ))
-    local bar_w=$(( pw - 10 ))
+    local bar_w=$(( pw - 13 ))
     (( bar_w > 30 )) && bar_w=30
     (( bar_w < 4 )) && bar_w=4
     _tg_ui_barv bar "$pct" "$bar_w"
-    out_lines+=("${_UI_BOLD}${_UI_WHITE}⏱ ${timer_text}${_UI_RST}  ${bar}")
+    out_lines+=("${_UI_DIM}Time${_UI_RST}  ${_UI_WHITE}${timer_text}${_UI_RST}  ${bar}")
     if [[ -n "$next_name" ]]; then
         local half=$(( (pw - 12) / 2 )) tn
         _tg_ui_truncv t "$target_name" "$half"
@@ -2071,6 +2071,12 @@ _tg_ui_render_screen() {
     (( body_rows < 12 )) && body_rows=12
     local iw=$(( cols - 4 ))                 # full-width content
     local half_l=$(( (cols - 7) / 2 ))       # split content widths
+    local gutter="" inset=0
+    if (( cols >= 108 )); then
+        half_l=$(( (cols - 7) * 54 / 100 ))
+        gutter="  "
+        inset=$(( 2 * ${#gutter} ))
+    fi
     local half_r=$(( cols - 7 - half_l ))
 
     _UI_FRAME="${_UI_FRAME_PREFIX:-}"
@@ -2090,12 +2096,14 @@ _tg_ui_render_screen() {
         db_badge="${_UI_YELLOW}● Offline${_UI_RST}"; db_plain="● Offline"
     fi
     local brand="◆ Terminal Guardian"
-    local right_plain=" ${now_str}  ${db_plain} "
-    local fill=$(( cols - 4 - ${#brand} - 1 - ${#right_plain} - 2 ))
+    local brand_w right_w fill
+    _tg_ui_widthv brand_w "╭─ ${brand} "
+    _tg_ui_widthv right_w " ${now_str}  ${db_plain} ─╮"
+    fill=$(( cols - brand_w - right_w ))
     if (( fill < 1 )); then
         printf -v now_str '%(%H:%M)T' -1
-        right_plain=" ${now_str}  ${db_plain} "
-        fill=$(( cols - 4 - ${#brand} - 1 - ${#right_plain} - 2 ))
+        _tg_ui_widthv right_w " ${now_str}  ${db_plain} ─╮"
+        fill=$(( cols - brand_w - right_w ))
         (( fill < 1 )) && fill=1
     fi
     local rule
@@ -2143,31 +2151,39 @@ _tg_ui_render_screen() {
         (( top_rows < 5 )) && top_rows=5
 
         local -a t_lines=() s_lines=() f_lines=() a_lines=() act_lines=()
-        _tg_ui_build_tasks_panel "$half_l" "$top_rows" "$selected_idx" t_lines
-        _tg_ui_build_system_panel "$half_r" "$top_rows" s_lines
-        _tg_ui_build_focus_panel "$half_l" f_lines
-        _tg_ui_build_ai_panel "$half_r" a_lines
-        _tg_ui_build_activity_panel "$iw" "$act_rows" act_lines
+        _tg_ui_build_tasks_panel "$(( half_l - inset ))" "$top_rows" "$selected_idx" t_lines
+        _tg_ui_build_system_panel "$(( half_r - inset ))" "$top_rows" s_lines
+        # Give unused rows to Recent Activity rather than adding a blank gap.
+        local top_used=${#t_lines[@]}
+        (( top_used < ${#s_lines[@]} )) && top_used=${#s_lines[@]}
+        (( top_used < 5 )) && top_used=5
+        if (( top_used < top_rows )); then
+            act_rows=$(( act_rows + top_rows - top_used ))
+            top_rows=$top_used
+        fi
+        _tg_ui_build_focus_panel "$(( half_l - inset ))" f_lines
+        _tg_ui_build_ai_panel "$(( half_r - inset ))" a_lines
+        _tg_ui_build_activity_panel "$(( iw - inset ))" "$act_rows" act_lines
 
         _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_TASKS"
         _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" "$_UI_PT_SYSTEM"
         _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┬${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < top_rows; i++ )); do
-            _tg_ui_row2 "${t_lines[i]:-}" "${s_lines[i]:-}" "$half_l" "$half_r"
+            _tg_ui_row2 "${t_lines[i]:-}" "${s_lines[i]:-}" "$half_l" "$half_r" "$gutter"
         done
 
         _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_FOCUS"
         _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" "$_UI_PT_AI"
         _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┼${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < mid_rows; i++ )); do
-            _tg_ui_row2 "${f_lines[i]:-}" "${a_lines[i]:-}" "$half_l" "$half_r"
+            _tg_ui_row2 "${f_lines[i]:-}" "${a_lines[i]:-}" "$half_l" "$half_r" "$gutter"
         done
 
         _tg_ui_titled_segv seg_l "$(( half_l + 2 ))" "$_UI_PT_ACTIVITY"
         _tg_ui_titled_segv seg_r "$(( half_r + 2 ))" ""
         _UI_FRAME+="${_UI_BORDER}├${seg_l}${_UI_BORDER}┴${seg_r}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < act_rows; i++ )); do
-            _tg_ui_row1 "${act_lines[i]:-}" "$iw"
+            _tg_ui_row1 "${act_lines[i]:-}" "$iw" "$gutter"
         done
         _UI_HINT="j/k Move|x Done|a Add|e Edit|i Start|d Delete|Space Focus|: Command|T Theme|? Help|Q Quit"
     else
@@ -2186,11 +2202,13 @@ _tg_ui_render_screen() {
     # --- Status bar: mode badge, message or key hints, model on the right ---
     local mode=" NORMAL " right_txt right_len body_w body
     [[ -n "$status_msg" ]] && mode=" INFO "
-    local model="${TG_OLLAMA_MODEL:-auto}"
+    local model="${TG_OLLAMA_MODEL:-auto}" model_w
+    # Reserve most of the footer for useful shortcuts, even with a long model alias.
+    _tg_ui_truncv model "$model" "$(( cols / 4 ))"
+    _tg_ui_widthv model_w "$model"
     right_txt="${_UI_DIM}◆ ${model}${_UI_RST} "
-    right_len=$(( ${#model} + 3 ))
-    body_w=$(( cols - ${#mode} - 2 - right_len - 1 ))
-    (( body_w < 10 )) && body_w=10
+    right_len=$(( model_w + 3 ))
+    body_w=$(( cols - ${#mode} - 2 - right_len ))
     if [[ -n "$status_msg" ]]; then
         local m="${status_msg//$'\n'/ }"
         _tg_ui_truncv m "$m" "$body_w"

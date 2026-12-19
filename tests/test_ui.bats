@@ -187,3 +187,34 @@ CFG
     [[ "$output" == *"┼"* ]]
     [[ "$output" == *"Grid task"* ]]
 }
+
+
+@test "long model alias leaves shortcut room in a narrow dashboard footer" {
+    local model="local/especially-long-model-name-for-a-narrow-terminal:latest"
+    run env TG_UI_COLS=80 TG_UI_ROWS=22 TG_OLLAMA_MODEL="$model" TG_UI_COLOR=never "$TG_BIN" dashboard --once
+    [ "$status" -eq 0 ]
+    local footer="${lines[${#lines[@]}-1]}"
+    [[ "$footer" == *"j/k Move"* ]]
+    [[ "$footer" == *"a Add"* ]]
+    [[ "$footer" == *"local/especially-lo…"* ]]
+    footer="${footer//$'\033'\[K/}"
+    [ "$(_display_width "$footer")" -eq 80 ]
+}
+
+@test "dashboard corners, tabs and panel junctions use the final column" {
+    for size in "80 22" "128 32"; do
+        set -- $size
+        _frame "$1" "$2"
+        [ "$status" -eq 0 ]
+        local line width
+        for line in "${lines[@]}"; do
+            line="${line//$'\033'\[K/}"
+            case "$line" in
+                '╭'* | '├'* | '│'* | '╰'*)
+                    width="$(_display_width "$line")"
+                    [ "$width" -eq "$1" ]
+                    ;;
+            esac
+        done
+    done
+}
