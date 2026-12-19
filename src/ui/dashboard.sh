@@ -2078,38 +2078,84 @@ _tg_ui_render_subscreen() {
             _tg_ui_subscreen_footer "$mw" "$body_rows" "c Run check now|k Acknowledge all|r Refresh|q Back" out_lines
             ;;
         *)
-            _UI_PANEL_TITLE="Keyboard Shortcuts"
-            out_lines+=("  ${_UI_BOLD}Navigation${_UI_RST}")
-            out_lines+=("  [1]..[8], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts)")
-            out_lines+=("  [Tab]           Cycle screens        [q] / [Esc]  Back to Dashboard (quit from Dashboard)")
-            out_lines+=("  [j]/[k], ↓/↑    Move selection       [g] / [G]    First / last task")
-            out_lines+=("  ${_UI_BOLD}Tasks${_UI_RST}")
-            out_lines+=("  [x] / [Enter]   Complete or reopen   [i]          Mark in progress")
-            out_lines+=("  [a] [e] [d]     Add, edit, delete (asks for confirmation)")
-            out_lines+=("  [v] / [/]       All vs active tasks / search (Tasks screen)")
-            out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
-            out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
-            out_lines+=("  The task under ▸ (Dashboard / Tasks) is the focus task; a running session keeps its own.")
-            out_lines+=("  [n]             Type any length (1-600 min, 1h30) or a preset name")
-            out_lines+=("  [+]/[-] [<]/[>] Length ±5 / ±1 min   [p] Next preset   [t] Choose task (Focus screen)")
-            out_lines+=("  [b] / [B]       Start a short / long break  (Space during a break: skip it and focus)")
-            out_lines+=("  ${_UI_BOLD}Calendar [7]${_UI_RST}")
-            out_lines+=("  [h]/[l] ←/→     Previous / next day  [j]/[k] ↓/↑  Next / previous week")
-            out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day   [w] Diary for that day")
-            out_lines+=("  ${_UI_BOLD}Diary [8]${_UI_RST}")
-            out_lines+=("  [w]             Write today's page in your editor (from any screen), then rate the day 1-10")
-            out_lines+=("  [e] / [Enter]   Edit the selected day   [m] Set its mood   [d] Delete it   [/] Search")
-            out_lines+=("  [J] / [K]       Scroll a long page      [E] Export everything to Markdown")
-            out_lines+=("  ${_UI_BOLD}AI [5]${_UI_RST}")
-            out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model    [t] Draft a task")
-            out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
-            out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
-            out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
-            out_lines+=("  :focus 37 | :focus pomodoro | :focus break [long] | :focus skip")
-            out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :diary [DATE|search TEXT|export] :alerts :help :q")
-            out_lines+=("  :theme <default|nord|gruvbox|mono>   :ai load|unload|use <model>")
-            out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
-            out_lines+=("  [r] Refresh   [T] Next theme (${TG_UI_THEME:-default})   [Q] / [Ctrl+C] Quit (focus sessions keep running)")
+            _UI_PANEL_TITLE="Help"
+            if (( mw >= 96 )); then
+                local col_w=$(( (mw - 6) / 2 ))
+                local -a hl=() hr=()
+                hl+=(
+                    "  ${_UI_BOLD}Navigation${_UI_RST}"
+                    "  ${_UI_KEY}1-8, A   ${_UI_RST} Switch screen"
+                    "  ${_UI_KEY}Tab      ${_UI_RST} Cycle screens"
+                    "  ${_UI_KEY}j/k ↑/↓  ${_UI_RST} Move or scroll"
+                    "  ${_UI_KEY}g / G    ${_UI_RST} First / last task"
+                    "  ${_UI_KEY}q / Esc  ${_UI_RST} Back (quit on Dashboard)"
+                    ""
+                    "  ${_UI_BOLD}Focus ${_UI_DIM}3 · task under ▸${_UI_RST}"
+                    "  ${_UI_KEY}Space / f${_UI_RST} Start, pause, or skip break"
+                    "  ${_UI_KEY}S        ${_UI_RST} Stop & save session"
+                    "  ${_UI_KEY}n        ${_UI_RST} Set length (1-600m, 1h30, preset)"
+                    "  ${_UI_KEY}+/- </>  ${_UI_RST} Length ±5 / ±1 min"
+                    "  ${_UI_KEY}p / t    ${_UI_RST} Next preset / pick task"
+                    "  ${_UI_KEY}b / B    ${_UI_RST} Short / long break"
+                    ""
+                    "  ${_UI_BOLD}AI ${_UI_DIM}5${_UI_RST}"
+                    "  ${_UI_KEY}Enter / p${_UI_RST} Ask (streams inline)"
+                    "  ${_UI_KEY}P        ${_UI_RST} Plan my day"
+                    "  ${_UI_KEY}t        ${_UI_RST} Draft a task (review first)"
+                    "  ${_UI_KEY}j/k      ${_UI_RST} Scroll chat history"
+                    "  ${_UI_KEY}m / c    ${_UI_RST} Switch model / clear chat"
+                    "  ${_UI_KEY}L / U    ${_UI_RST} Load / unload model RAM"
+                )
+                hr+=(
+                    "  ${_UI_BOLD}Tasks ${_UI_DIM}2${_UI_RST}"
+                    "  ${_UI_KEY}x / Enter${_UI_RST} Complete or reopen"
+                    "  ${_UI_KEY}i        ${_UI_RST} Mark in progress"
+                    "  ${_UI_KEY}a / e / d${_UI_RST} Add, edit, delete (confirm)"
+                    "  ${_UI_KEY}v / /    ${_UI_RST} All vs active / search"
+                    ""
+                    "  ${_UI_BOLD}Calendar ${_UI_DIM}7${_UI_RST}"
+                    "  ${_UI_KEY}h/l ←/→  ${_UI_RST} Prev/next day   ${_UI_KEY}j/k ↑/↓${_UI_RST} Prev/next week"
+                    "  ${_UI_KEY}[ / ]    ${_UI_RST} Previous / next month"
+                    "  ${_UI_KEY}t / a / w${_UI_RST} Today, add due, diary that day"
+                    ""
+                    "  ${_UI_BOLD}Diary ${_UI_DIM}8${_UI_RST}"
+                    "  ${_UI_KEY}w        ${_UI_RST} Write today (editor, mood 1-10)"
+                    "  ${_UI_KEY}e / m / d${_UI_RST} Edit, mood, delete"
+                    "  ${_UI_KEY}J/K / / E${_UI_RST} Scroll, search, export MD"
+                    ""
+                    "  ${_UI_BOLD}Commands ${_UI_DIM}:${_UI_RST}"
+                    "  ${_UI_DIM}:task add|done|start|reopen|delete <id>${_UI_RST}"
+                    "  ${_UI_DIM}:focus start [min]|stop|preset|break [long]|skip${_UI_RST}"
+                    "  ${_UI_DIM}:theme <default|nord|gruvbox|mono>${_UI_RST}"
+                    "  ${_UI_DIM}:ai load|unload|use <model>${_UI_RST}"
+                    "  ${_UI_DIM}:tasks :focus :system :ai :reports :calendar [YYYY-MM]${_UI_RST}"
+                    "  ${_UI_DIM}:diary [DATE|search|export] :alerts :help :q${_UI_RST}"
+                )
+                local hrows=${#hl[@]} hi hlp
+                (( ${#hr[@]} > hrows )) && hrows=${#hr[@]}
+                for (( hi = 0; hi < hrows; hi++ )); do
+                    _tg_ui_padv hlp "${hl[hi]:-}" "$col_w"
+                    out_lines+=("${hlp}  ${hr[hi]:-}")
+                done
+                out_lines+=("  ${_UI_KEY}Mouse${_UI_RST} Click/wheel   ${_UI_KEY}r${_UI_RST} Refresh   ${_UI_KEY}T${_UI_RST} Theme (${TG_UI_THEME:-default})   ${_UI_KEY}Q/Ctrl+C${_UI_RST} Quit ${_UI_DIM}(focus keeps running)${_UI_RST}")
+            else
+                out_lines+=(
+                    "  ${_UI_BOLD}Navigation${_UI_RST}"
+                    "  ${_UI_KEY}1-8, A   ${_UI_RST} Switch screen   ${_UI_KEY}Tab${_UI_RST} Next   ${_UI_KEY}q/Esc${_UI_RST} Back"
+                    "  ${_UI_KEY}j/k ↑/↓  ${_UI_RST} Move or scroll  ${_UI_KEY}g/G${_UI_RST} First/last"
+                    "  ${_UI_BOLD}Tasks ${_UI_DIM}2${_UI_RST}"
+                    "  ${_UI_KEY}x/Enter  ${_UI_RST} Done/reopen   ${_UI_KEY}i${_UI_RST} Start   ${_UI_KEY}a/e/d${_UI_RST} Add/edit/del"
+                    "  ${_UI_KEY}v / /    ${_UI_RST} All vs active / search"
+                    "  ${_UI_BOLD}Focus ${_UI_DIM}3${_UI_RST}"
+                    "  ${_UI_KEY}Space/f  ${_UI_RST} Start/pause/skip   ${_UI_KEY}S${_UI_RST} Stop   ${_UI_KEY}n${_UI_RST} Length"
+                    "  ${_UI_KEY}+/- </>  ${_UI_RST} ±5 / ±1m   ${_UI_KEY}p${_UI_RST} Preset   ${_UI_KEY}t${_UI_RST} Task   ${_UI_KEY}b/B${_UI_RST} Break"
+                    "  ${_UI_BOLD}Calendar ${_UI_DIM}7${_UI_RST}  ${_UI_KEY}h/l j/k${_UI_RST} Day/week  ${_UI_KEY}[/]${_UI_RST} Month  ${_UI_KEY}t/a/w${_UI_RST} Today/add/diary"
+                    "  ${_UI_BOLD}Diary ${_UI_DIM}8${_UI_RST}     ${_UI_KEY}w${_UI_RST} Write  ${_UI_KEY}e/m/d${_UI_RST} Edit/mood/del  ${_UI_KEY}J/K / E${_UI_RST} Scroll/find/export"
+                    "  ${_UI_BOLD}AI ${_UI_DIM}5${_UI_RST}        ${_UI_KEY}Enter/p${_UI_RST} Ask  ${_UI_KEY}t${_UI_RST} Task  ${_UI_KEY}P${_UI_RST} Plan  ${_UI_KEY}m/c${_UI_RST} Model/clear  ${_UI_KEY}L/U${_UI_RST} RAM"
+                    "  ${_UI_BOLD}Commands${_UI_RST}    ${_UI_DIM}:task :focus :theme :ai :tasks :calendar :diary :alerts :q${_UI_RST}"
+                    "  ${_UI_BOLD}Other${_UI_RST}       ${_UI_KEY}r${_UI_RST} Refresh  ${_UI_KEY}T${_UI_RST} Theme (${TG_UI_THEME:-default})  ${_UI_KEY}Q${_UI_RST} Quit  ${_UI_DIM}Mouse supported${_UI_RST}"
+                )
+            fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" "Esc/q Back to Dashboard|T Next theme|Q Quit" out_lines
             ;;
     esac
