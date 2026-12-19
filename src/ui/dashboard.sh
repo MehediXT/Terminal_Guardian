@@ -30,13 +30,14 @@ _tg_ui_init_colors() {
         use_color="true"
     fi
 
-    _UI_RST="" _UI_BOLD="" _UI_DIM="" _UI_STRIKE="" _UI_GREEN="" _UI_GREEN_SOFT=""
+    _UI_RST="" _UI_BOLD="" _UI_ITALIC="" _UI_DIM="" _UI_STRIKE="" _UI_GREEN="" _UI_GREEN_SOFT=""
     _UI_CYAN="" _UI_YELLOW="" _UI_RED="" _UI_BLUE="" _UI_WHITE="" _UI_BORDER=""
     _UI_ACTIVE_BG="" _UI_SEL_BG="" _UI_ACCENT="" _UI_ACCENT_BG="" _UI_KEY="" _UI_TITLE=""
     [[ "$use_color" == "true" ]] || return 0
 
     _UI_RST=$'\033[0m'
     _UI_BOLD=$'\033[1m'
+    _UI_ITALIC=$'\033[3m'
     _UI_STRIKE=$'\033[9m'
 
     local theme="${TG_UI_THEME:-default}"
@@ -1043,7 +1044,7 @@ _tg_ui_focus_target_title() {
 _tg_ui_focus_format_mmss() {
     local secs="$1"
     (( secs < 0 )) && secs=0
-    printf '%02d : %02d' "$(( secs / 60 ))" "$(( secs % 60 ))"
+    printf '%02d:%02d' "$(( secs / 60 ))" "$(( secs % 60 ))"
 }
 
 # Strip the "[timestamp] [LEVEL] " prefix from a captured log line.
@@ -1641,7 +1642,9 @@ _tg_ui_q_ollama() {
 }
 
 _tg_ui_q_processes() {
-    ps -eo pid,user:10,comm:20,%cpu,%mem,etime --sort=-%cpu 2>/dev/null | head -n "$1"
+    ps -eo pid,user:10,comm:20,%cpu,%mem,etime --sort=-%cpu 2>/dev/null \
+        | awk 'NR == 1 || ($3 != "ps" && $3 != "head" && $3 != "awk")' \
+        | head -n "$1"
 }
 
 # Sub-screens put their key hints in the status bar ("key label|key label").
@@ -2688,7 +2691,7 @@ _tg_ui_ai_add_task() {
     _tg_ui_run_action tg_ai_task_commit "$proposal"
 }
 
-# Render simple inline Markdown (**bold**, `code`, # headings) safely for AI chat.
+# Render simple inline Markdown (**bold**, *italic*, `code`, # headings) safely for AI chat.
 _tg_ui_ai_format_linev() {
     local -n _afl_out=$1
     local s="$2"
@@ -2701,6 +2704,11 @@ _tg_ui_ai_format_linev() {
         m="${BASH_REMATCH[0]}"
         inner="${BASH_REMATCH[1]}"
         s="${s/"$m"/"${_UI_BOLD}${inner}${_UI_RST}"}"
+    done
+    while [[ "$s" =~ \*([^[:space:]*][^*]*[^[:space:]*]|[^[:space:]*])\* ]]; do
+        m="${BASH_REMATCH[0]}"
+        inner="${BASH_REMATCH[1]}"
+        s="${s/"$m"/"${_UI_ITALIC}${inner}${_UI_RST}"}"
     done
     while [[ "$s" =~ \`([^\`]+)\` ]]; do
         m="${BASH_REMATCH[0]}"

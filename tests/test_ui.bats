@@ -377,3 +377,19 @@ CFG
     [[ "$output" != *"Thinking…"* ]]
     [[ "$output" == *"Waiting for"* ]]
 }
+
+@test "focus timer formats mm:ss cleanly, AI formats italics, and process list skips self-sampling" {
+    run bash -c '
+        source "$1/src/ui/dashboard.sh"
+        TG_UI_COLOR=never _tg_ui_init_colors
+        echo "MMSS=$(_tg_ui_focus_format_mmss 2375)"
+        _tg_ui_ai_format_linev out "*Other upcoming items:* and * keep * bullet"
+        echo "MD=$out"
+        _tg_ui_q_processes 10 | awk "NR>1 {print \$3}"
+    ' _ "$BATS_TEST_DIRNAME/.."
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"MMSS=39:35"* ]]
+    [[ "$output" == *"MD=Other upcoming items: and * keep * bullet"* ]]
+    [[ "$output" != *$'\n'"ps"$'\n'* ]]
+    [[ "$output" != *$'\n'"head"$'\n'* ]]
+}
