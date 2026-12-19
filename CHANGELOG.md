@@ -5,6 +5,8 @@ All notable changes to Terminal Guardian are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Optional SGR mouse support in the dashboard (`TG_UI_MOUSE=true` by default): click tabs to switch screens, click tasks to select or toggle done, click diary entries, and scroll with the wheel.
+- Refreshed README screenshots (`pics/dashboard.png`, `pics/tasks.png`, `pics/calendar.png`, `pics/ai.png`, `pics/theme-nord.png`, `pics/theme-gruvbox.png`, `pics/theme-mono.png`) captured directly from the terminal UI without window chrome.
 - Database backup and restore for SQLite and PostgreSQL, including pending offline data.
 - Bash and Zsh tab completion scripts (`completions/tg.bash`, `completions/_tg`) and `tg completion` command, installed automatically by `install.sh`.
 - Evening diary reminder (`tg diary remind <HH:MM|off>`) integrated with `tg alerts check` and the dashboard.
