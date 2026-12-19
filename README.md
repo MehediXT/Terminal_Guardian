@@ -8,9 +8,9 @@
 
 > Your personal productivity and Linux system guardian, all in the terminal.
 
-Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data is stored in **SQLite** with no setup at all; if you also run **PostgreSQL**, `tg` uses it and syncs anything you did offline back to it when it is reachable again.
+Terminal Guardian (`tg`) is a keyboard- and mouse-driven terminal app written in **Bash**. It combines a task manager, focus timer, deadline calendar, system monitor, desktop alerts and a **local AI assistant** (Ollama) in one dashboard. Data is stored in **SQLite** with no setup at all; if you also run **PostgreSQL**, `tg` uses it and syncs anything you did offline back to it when it is reachable again.
 
-![Terminal Guardian dashboard](pics/update0.5.png)
+![Terminal Guardian dashboard](pics/dashboard.png)
 
 ## Contents
 
@@ -27,6 +27,7 @@ Terminal Guardian (`tg`) is a keyboard-driven terminal app written in **Bash**. 
 
 ## What's new
 
+- **Mouse support**: click tabs to switch screens, click tasks to select (click again to mark done), click days in the diary, and use the scroll wheel (disable with `TG_UI_MOUSE=false`).
 - **New dashboard design**: rounded frame, tab bar, panel titles in the borders, and a status bar with key hints and the active AI model.
 - **Themes**: `default`, `nord`, `gruvbox` and `mono`. Press `T` or type `:theme nord`; the choice is saved.
 - **Daily diary**: write a page about your day in your own editor (`w` from any screen, or `tg diary write`) and rate it 1–10. Read old days on screen `8`, search them, see your mood trend and writing streak, and export everything to Markdown.
@@ -153,7 +154,19 @@ Run `tg --help` or `tg <command> --help` for every option.
 
 ### Dashboard (`tg`)
 
-A full-screen, keyboard-driven TUI with ten screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
+A full-screen TUI with ten screens: Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts and Help. It uses Vim-style keys, `Tab` to cycle screens, SGR mouse clicks/scrolling, `:` for command mode and four color themes. The dashboard refreshes live every second and resizes with your terminal.
+
+| Tasks | Calendar |
+| --- | --- |
+| ![Tasks screen](pics/tasks.png) | ![Calendar screen](pics/calendar.png) |
+
+![AI Assistant screen](pics/ai.png)
+
+**Themes** (`T` to cycle, or `:theme nord|gruvbox|mono|default`):
+
+| Nord | Gruvbox | Mono |
+| --- | --- | --- |
+| ![Nord theme](pics/theme-nord.png) | ![Gruvbox theme](pics/theme-gruvbox.png) | ![Mono theme](pics/theme-mono.png) |
 
 Task titles and diary pages can be written in any language and contain emoji: the dashboard measures how many columns each character takes on screen (emoji and Chinese/Japanese/Korean characters take two, Bangla and Hindi vowel signs take none), so borders and columns stay lined up.
 
@@ -331,6 +344,17 @@ A model only uses RAM while it is loaded. Ollama loads it on your first question
 | `q` / `Esc` | Back to the Dashboard (quits from the Dashboard) |
 | `Q` / `Ctrl+C` | Quit (a running focus session keeps going in the background) |
 
+**Mouse** (enabled by default in interactive terminals; set `TG_UI_MOUSE=false` to turn off):
+
+| Action | Result |
+| --- | --- |
+| Click a tab (row 2) | Switch to that screen |
+| Click a task row (Dashboard / Tasks) | Select it; click the selected row again to complete or reopen |
+| Click a day row (Diary) | Select that diary entry |
+| Scroll wheel up / down | Move selection (Dashboard / Tasks / Calendar / Diary list), or scroll entry text on the Diary right pane |
+
+Hold `Shift` while dragging to select text in your terminal while mouse support is active.
+
 **Command mode** (`:`): `:task add <title>`, `:task done|start|reopen|delete <id>`, `:focus start [min]`, `:focus stop`, `:focus 45`, `:focus pomodoro`, `:focus break [long]`, `:focus skip`, `:calendar [YYYY-MM|today]`, `:diary [DATE|write [DATE]|search TEXT|export]`, `:theme <name>`, `:ai load [model]`, `:ai unload`, `:ai use <model>`, `:tasks`, `:system`, `:reports`, `:alerts`, `:help`, `:refresh`, `:q`.
 
 ## Configuration
@@ -360,6 +384,7 @@ Config files are parsed as plain `KEY=value` lines (comments after a value are a
 | `TG_SOUND_ENABLED` / `TG_SOUND_FILE` | `true` / system sound | Sound when a session or break ends (`pw-play`, `paplay` or the terminal bell) |
 | `TG_CALENDAR_WEEK_START` | `sun` | First calendar column: `sun`, `mon` or `sat` |
 | `TG_UI_THEME` | `default` | Dashboard theme: `default`, `nord`, `gruvbox`, `mono` |
+| `TG_UI_MOUSE` | `true` | Enable SGR mouse clicks and scroll wheel in the dashboard (`false` to disable) |
 | `TG_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only unless `TG_OLLAMA_ALLOW_REMOTE=true`) |
 | `TG_OLLAMA_MODEL` | first installed | Default model, e.g. `lfm3:1.7b`. If it is not installed, the first installed model is used with a warning |
 | `TG_OLLAMA_KEEP_ALIVE` | `5m` | How long a model stays in RAM after a request (`1m`, `0` = right away, `-1` = keep) |
@@ -414,6 +439,13 @@ Start the server with `tg ai server start` (or `ollama serve`), then check with 
 <summary>My RAM is full after using the AI</summary>
 
 The model stays loaded for `TG_OLLAMA_KEEP_ALIVE` (default 5 minutes). Free it right away with `tg ai unload` (or `U` in the dashboard), and see [Keeping RAM free](#keeping-ram-free).
+
+</details>
+
+<details>
+<summary>Mouse clicks instead of selecting text</summary>
+
+Terminal Guardian enables SGR mouse tracking in the interactive dashboard. Hold `Shift` while dragging to select/copy text, or turn mouse support off with `TG_UI_MOUSE=false` in `~/.config/terminal-guardian/config`.
 
 </details>
 

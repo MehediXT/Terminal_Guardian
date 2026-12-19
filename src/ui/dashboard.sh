@@ -1217,8 +1217,9 @@ _tg_ui_build_tabbar() {
     local width="$2" active="$3" right="${4:-}" right_plain="${5:-}"
     local variant entry key label short txt plain sep line plain_len right_w
     _tg_ui_widthv right_w "$right_plain"
+    _UI_TAB_HITBOXES=()
     for variant in full short tight; do
-        line=""; plain_len=0; sep=""
+        line=""; plain_len=0; sep=""; _UI_TAB_HITBOXES=()
         for entry in "${_UI_TABS[@]}"; do
             key="${entry%%:*}"; label="${entry#*:}"; short="${label#*:}"; label="${label%%:*}"
             [[ "$variant" != "full" ]] && label="$short"
@@ -1229,6 +1230,7 @@ _tg_ui_build_tabbar() {
                 txt=" ${_UI_KEY}${key}${_UI_RST} ${_UI_DIM}${label}${_UI_RST} "
                 plain=" ${key} ${label} "
             fi
+            _UI_TAB_HITBOXES+=("${key}:$(( 3 + plain_len + ${#sep} )):$(( 3 + plain_len + ${#sep} + ${#plain} - 1 ))")
             line+="${sep}${txt}"
             plain_len=$(( plain_len + ${#sep} + ${#plain} ))
             [[ "$variant" == "tight" ]] && sep="" || sep=" "
@@ -1284,6 +1286,7 @@ _tg_ui_build_tasks_panel() {
 
     local offset=0
     (( selected_idx >= max_rows )) && offset=$(( selected_idx - max_rows + 1 ))
+    _UI_TASKS_OFFSET="$offset"
     local idx row id title priority status due_label _cat icon badge due_col line t
     for (( idx = offset; idx < ${#_UI_TASK_ROWS[@]} && idx < offset + max_rows; idx++ )); do
         row="${_UI_TASK_ROWS[idx]}"
@@ -1682,6 +1685,7 @@ _tg_ui_render_subscreen() {
                 # Scroll so the selected row stays visible.
                 local offset=0
                 (( selected_idx >= max_list )) && offset=$(( selected_idx - max_list + 1 ))
+                _UI_TASKS_OFFSET="$offset"
                 local idx=0 shown=0 row id title priority status due_label cat_name prefix line_body due_col
                 for row in "${_UI_TASK_ROWS[@]}"; do
                     if (( idx < offset )); then idx=$(( idx + 1 )); continue; fi
@@ -2136,6 +2140,9 @@ _tg_ui_render_screen() {
     _UI_FRAME="${_UI_FRAME_PREFIX:-}"
     _UI_HINT=""
     _UI_PANEL_TITLE=""
+    _UI_TASKS_Y1=0
+    _UI_TASKS_Y2=0
+    _UI_TASKS_X2=0
 
     # --- Top border with app name, clock and database badge ---
     local now_str db_badge db_plain
@@ -2239,10 +2246,18 @@ _tg_ui_render_screen() {
         for (( i = 0; i < act_rows; i++ )); do
             _tg_ui_row1 "${act_lines[i]:-}" "$iw" "$gutter"
         done
+        _UI_TASKS_Y1=4
+        _UI_TASKS_Y2=$(( 3 + top_rows ))
+        _UI_TASKS_X2=$(( 3 + half_l ))
         _UI_HINT="j/k Move|x Done|a Add|e Edit|i Start|d Delete|Space Focus|: Command|T Theme|? Help|Q Quit"
     else
         local -a main_lines=()
         _tg_ui_render_subscreen "$active_view" "$iw" "$body_rows" "$selected_idx" "$show_all" "$search_q" main_lines
+        if [[ "$active_view" == "2" ]]; then
+            _UI_TASKS_Y1=5
+            _UI_TASKS_Y2=$(( 3 + body_rows ))
+            _UI_TASKS_X2=$(( cols - 1 ))
+        fi
         _tg_ui_titled_segv seg "$(( cols - 2 ))" "$_UI_PANEL_TITLE"
         _UI_FRAME+="${_UI_BORDER}├${seg}${_UI_BORDER}┤${_UI_RST}"$'\033[K\n'
         for (( i = 0; i < body_rows; i++ )); do
@@ -2292,6 +2307,7 @@ _tg_ui_prompt() {
     local -n _reply=$1
     local label="$2" cursor_position="${3:-}" scroll_mode temporary_emacs=false
     _reply=""
+    _tg_ui_mouse_off
     tput cnorm 2>/dev/null || true
     [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
     if [[ -n "$cursor_position" ]]; then
@@ -2312,6 +2328,7 @@ _tg_ui_prompt() {
     fi
     [[ "$temporary_emacs" == false ]] || set +o emacs
     _tg_ui_tty_raw
+    _tg_ui_mouse_on
     tput civis 2>/dev/null || true
 }
 
@@ -2804,10 +2821,25 @@ _tg_ui_run_command_mode() {
 # Read one key (or TICK after the timeout, default 1s). A key stashed in
 # _UI_PENDING_KEY by _tg_ui_drain_moves is returned first.
 _UI_PENDING_KEY=""
+_UI_MOUSE_BTN=""
+_UI_MOUSE_X=0
+_UI_MOUSE_Y=0
+_UI_MOUSE_ACTION=""
+declare -a _UI_TAB_HITBOXES=()
+_UI_TASKS_Y1=0
+_UI_TASKS_Y2=0
+_UI_TASKS_X2=0
+_UI_TASKS_OFFSET=0
+_UI_DIARY_Y1=0
+_UI_DIARY_Y2=0
+_UI_DIARY_LIST_X2=0
+_UI_DIARY_OFFSET=0
+_UI_DIARY_TWO="false"
+
 _tg_ui_read_key() {
     local -n out_key=$1
     local timeout="${2:-1}"
-    local ch seq
+    local ch seq mch mbuf="" mn=0
     if [[ -n "$_UI_PENDING_KEY" ]]; then
         out_key="$_UI_PENDING_KEY"
         _UI_PENDING_KEY=""
@@ -2825,6 +2857,35 @@ _tg_ui_read_key() {
                 "[C") out_key="RIGHT" ;;
                 "[D") out_key="LEFT" ;;
                 "[Z") out_key="BTAB" ;;
+                "[<")
+                    # SGR mouse sequence: ESC [ < btn ; x ; y (M=press, m=release)
+                    while (( mn < 24 )) && IFS= read -rsn1 -t 0.05 mch; do
+                        mn=$(( mn + 1 ))
+                        if [[ "$mch" == "M" || "$mch" == "m" ]]; then
+                            if [[ "$mbuf" =~ ^([0-9]+)\;([0-9]+)\;([0-9]+)$ ]]; then
+                                _UI_MOUSE_BTN="${BASH_REMATCH[1]}"
+                                _UI_MOUSE_X="${BASH_REMATCH[2]}"
+                                _UI_MOUSE_Y="${BASH_REMATCH[3]}"
+                                [[ "$mch" == "M" ]] && _UI_MOUSE_ACTION="press" || _UI_MOUSE_ACTION="release"
+                                if [[ "$_UI_MOUSE_ACTION" == "press" ]]; then
+                                    case "$_UI_MOUSE_BTN" in
+                                        0)  out_key="MOUSE_CLICK" ;;
+                                        64) out_key="MOUSE_WHEEL_UP" ;;
+                                        65) out_key="MOUSE_WHEEL_DOWN" ;;
+                                        *)  out_key="MOUSE_IGNORE" ;;
+                                    esac
+                                else
+                                    out_key="MOUSE_IGNORE"
+                                fi
+                            else
+                                out_key="MOUSE_IGNORE"
+                            fi
+                            return 0
+                        fi
+                        mbuf+="$mch"
+                    done
+                    out_key="MOUSE_IGNORE"
+                    ;;
                 *)    out_key="ESC" ;;
             esac
         else
@@ -2855,6 +2916,7 @@ _tg_ui_drain_moves() {
             l|RIGHT) _dm_dx=$(( _dm_dx + 1 )) ;;
             h|LEFT)  _dm_dx=$(( _dm_dx - 1 )) ;;
             TICK)    break ;;
+            MOUSE_IGNORE) continue ;;
             *)       _UI_PENDING_KEY="$_dm_k"; break ;;
         esac
     done
@@ -3044,12 +3106,14 @@ _tg_ui_diary_write() {
     local errf rc=0
     errf="$(mktemp)"
     [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
+    _tg_ui_mouse_off
     tput cnorm 2>/dev/null || true
     tput rmcup 2>/dev/null || true
     tg_diary_edit "$day" 2>"$errf" || rc=$?
     tput smcup 2>/dev/null || true
     tput civis 2>/dev/null || true
     _tg_ui_tty_raw
+    _tg_ui_mouse_on
     printf '\033[2J'
     _tg_ui_cache_clear
     if (( rc != 0 )); then
@@ -3163,6 +3227,11 @@ _tg_ui_render_diary() {
     local start=0 i row ds mood body upd flag y m d wd mon label dots mcol cell
     local -a wnames=(Sun Mon Tue Wed Thu Fri Sat)
     (( _UI_DIARY_IDX >= list_rows )) && start=$(( _UI_DIARY_IDX - list_rows + 1 ))
+    _UI_DIARY_Y1=7
+    _UI_DIARY_Y2=$(( 6 + list_rows ))
+    _UI_DIARY_LIST_X2=$(( 2 + lw ))
+    _UI_DIARY_OFFSET="$start"
+    _UI_DIARY_TWO="$two"
     if (( n == 0 )); then
         L+=("${_UI_DIM}No entries match.${_UI_RST}")
     fi
@@ -3511,6 +3580,98 @@ _tg_ui_tty_raw() {
     stty -echo -icanon min 1 time 0 2>/dev/null || true
 }
 
+_tg_ui_mouse_enabled() {
+    case "${TG_UI_MOUSE:-true}" in
+        false|0|off|no|FALSE|OFF|NO) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+_tg_ui_mouse_on() {
+    _tg_ui_mouse_enabled && [[ -t 1 ]] || return 0
+    printf '\033[?1000h\033[?1006h'
+}
+
+_tg_ui_mouse_off() {
+    [[ -t 1 ]] || return 0
+    printf '\033[?1006l\033[?1000l'
+}
+
+# Handle SGR mouse clicks and scroll wheel using dynamic scope from tg_ui_dashboard.
+_tg_ui_handle_mouse() {
+    local event="$1"
+    local mx="${_UI_MOUSE_X:-0}" my="${_UI_MOUSE_Y:-0}"
+
+    if [[ "$event" == "MOUSE_WHEEL_UP" || "$event" == "MOUSE_WHEEL_DOWN" ]]; then
+        if [[ "$active_view" == "8" && "$_UI_DIARY_TWO" == "true" && "$mx" -gt "$_UI_DIARY_LIST_X2" ]]; then
+            if [[ "$event" == "MOUSE_WHEEL_UP" ]]; then
+                _UI_DIARY_SCROLL=$(( _UI_DIARY_SCROLL - 3 ))
+                (( _UI_DIARY_SCROLL < 0 )) && _UI_DIARY_SCROLL=0
+            else
+                _UI_DIARY_SCROLL=$(( _UI_DIARY_SCROLL + 3 ))
+            fi
+            return 0
+        fi
+        if [[ "$event" == "MOUSE_WHEEL_UP" ]]; then
+            _tg_ui_handle_move UP
+        else
+            _tg_ui_handle_move DOWN
+        fi
+        return 0
+    fi
+
+    [[ "$event" == "MOUSE_CLICK" ]] || return 0
+
+    # Click on the tab bar (row 2).
+    if (( my == 2 )); then
+        local hb tkey x1 x2
+        for hb in "${_UI_TAB_HITBOXES[@]}"; do
+            IFS=':' read -r tkey x1 x2 <<< "$hb"
+            if (( mx >= x1 && mx <= x2 )); then
+                if [[ "$tkey" != "$active_view" ]]; then
+                    active_view="$tkey"
+                    if [[ "$tkey" == "1" ]]; then
+                        _tg_ui_refresh_data "1" "false" ""
+                    elif [[ "$tkey" == "2" ]]; then
+                        _tg_ui_refresh_data "2" "$show_all_tasks" "$search_query"
+                        selected_idx=0
+                    fi
+                fi
+                return 0
+            fi
+        done
+        return 0
+    fi
+
+    # Click a task row on Dashboard (1) or Tasks (2). Clicking the selected row toggles done.
+    if [[ "$active_view" == "1" || "$active_view" == "2" ]]; then
+        if (( _UI_TASKS_Y1 > 0 && my >= _UI_TASKS_Y1 && my <= _UI_TASKS_Y2 && mx >= 2 && mx <= _UI_TASKS_X2 )); then
+            local target_idx=$(( _UI_TASKS_OFFSET + my - _UI_TASKS_Y1 ))
+            if (( target_idx >= 0 && target_idx < ${#_UI_TASK_ROWS[@]} )); then
+                if (( target_idx == selected_idx )); then
+                    _tg_ui_toggle_selected_task "$selected_idx"
+                    _tg_ui_refresh_data "$active_view" "$show_all_tasks" "$search_query"
+                else
+                    selected_idx=$target_idx
+                fi
+            fi
+        fi
+        return 0
+    fi
+
+    # Click a day row in the Diary list (8).
+    if [[ "$active_view" == "8" ]]; then
+        if (( _UI_DIARY_Y1 > 0 && my >= _UI_DIARY_Y1 && my <= _UI_DIARY_Y2 && mx >= 2 && mx <= _UI_DIARY_LIST_X2 )); then
+            local d_idx=$(( _UI_DIARY_OFFSET + my - _UI_DIARY_Y1 ))
+            if (( d_idx >= 0 && d_idx < ${#_UI_DIARY_ROWS[@]} )); then
+                _UI_DIARY_IDX=$d_idx
+                _UI_DIARY_SCROLL=0
+            fi
+        fi
+        return 0
+    fi
+}
+
 # Discard keys typed while the UI was busy (e.g. waiting on the AI).
 _tg_ui_flush_input() {
     local _fi_c
@@ -3593,6 +3754,7 @@ EOF
     _UI_STTY_SAVED="$(stty -g 2>/dev/null || true)"
 
     _tg_ui_cleanup() {
+        _tg_ui_mouse_off
         [[ -n "$_UI_STTY_SAVED" ]] && stty "$_UI_STTY_SAVED" 2>/dev/null
         tput cnorm 2>/dev/null || true
         tput rmcup 2>/dev/null || true
@@ -3604,6 +3766,7 @@ EOF
     tput smcup 2>/dev/null || true
     tput civis 2>/dev/null || true
     _tg_ui_tty_raw
+    _tg_ui_mouse_on
     printf '\033[2J'
     # Each frame is one write: home the cursor, draw, clear leftovers, wrapped
     # in synchronized-update mode (ignored by terminals that lack it).
@@ -3621,11 +3784,15 @@ EOF
 
         _tg_ui_read_key key
         [[ "$quit_requested" == "true" ]] && break
+        [[ "$key" == "MOUSE_IGNORE" ]] && continue
         [[ "$key" != "TICK" ]] && _UI_STATUS_MSG=""
 
         _tg_ui_focus_tick
 
         case "$key" in
+            MOUSE_CLICK|MOUSE_WHEEL_UP|MOUSE_WHEEL_DOWN)
+                _tg_ui_handle_mouse "$key"
+                ;;
             TICK)
                 _tg_ui_collect_system_metrics
                 diary_ticks=$(( diary_ticks + 1 ))
