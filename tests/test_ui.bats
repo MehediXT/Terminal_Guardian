@@ -170,6 +170,10 @@ CFG
     [[ "$output" == *"█"* ]]
     [[ "$output" == *"pomodoro 25m"* ]]
     [[ "$output" == *"Breaks"* ]]
+    [[ "$output" == *"No focus sessions yet."* ]]
+    [[ "$output" != *"(0 rows)"* ]]
+    [[ "$output" != *"t to pick by ID"* ]]
+    [[ "$output" != *"n type any"* ]]
 }
 
 @test "calendar screen draws a full month grid with tasks in the day boxes" {

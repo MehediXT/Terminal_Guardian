@@ -1533,25 +1533,25 @@ _tg_ui_q_focus_history() {
         _tg_ui_quiet_sqlite "
             SELECT
                 f.id,
-                COALESCE(SUBSTR(t.title, 1, 32), '(no task)') AS task,
-                CAST(f.planned_minutes AS TEXT) || 'm' AS plan,
-                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-') AS actual,
+                COALESCE(SUBSTR(t.title, 1, 32), '(no task)'),
+                CAST(f.planned_minutes AS TEXT) || 'm',
+                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-'),
                 f.status,
-                strftime('%Y-%m-%d %H:%M', f.started_at, 'localtime') AS started
+                strftime('%Y-%m-%d %H:%M', f.started_at, 'localtime')
             FROM focus_sessions f
             LEFT JOIN tasks t ON t.id = f.task_id
             ORDER BY datetime(f.started_at) DESC
             LIMIT 8;
-        " -header -column
+        " -noheader -separator $'\x1f'
     else
-        _tg_ui_quiet_psql -P "null=-" -f - <<'SQL'
+        _tg_ui_quiet_psql -t -A -F $'\x1f' -P "null=-" -f - <<'SQL'
 SELECT
     f.id,
-    COALESCE(LEFT(t.title, 32), '(no task)') AS task,
-    f.planned_minutes || 'm' AS plan,
-    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-') AS actual,
+    COALESCE(LEFT(t.title, 32), '(no task)'),
+    f.planned_minutes || 'm',
+    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-'),
     f.status,
-    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI') AS started
+    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI')
 FROM focus_sessions f
 LEFT JOIN tasks t ON t.id = f.task_id
 ORDER BY f.started_at DESC
@@ -1603,18 +1603,18 @@ SQL
 _tg_ui_q_alerts() {
     if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
         _tg_ui_quiet_sqlite "
-            SELECT id, severity, SUBSTR(message, 1, 56) AS message,
-                   strftime('%m-%d %H:%M', created_at, 'localtime') AS created,
-                   CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+            SELECT id, severity, SUBSTR(message, 1, 56),
+                   strftime('%m-%d %H:%M', created_at, 'localtime'),
+                   CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END
             FROM alert_events
             ORDER BY datetime(created_at) DESC
             LIMIT 6;
-        " -header -column
+        " -noheader -separator $'\x1f'
     else
-        _tg_ui_quiet_psql -f - <<'SQL'
-SELECT id, severity, LEFT(message, 56) AS message,
-       TO_CHAR(created_at, 'MM-DD HH24:MI') AS created,
-       CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+        _tg_ui_quiet_psql -t -A -F $'\x1f' -P "null=-" -f - <<'SQL'
+SELECT id, severity, LEFT(message, 56),
+       TO_CHAR(created_at, 'MM-DD HH24:MI'),
+       CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END
 FROM alert_events
 ORDER BY created_at DESC
 LIMIT 6;
@@ -1754,19 +1754,19 @@ _tg_ui_render_subscreen() {
             out_lines+=("    ${_UI_BOLD}${fcol}${big[2]}${_UI_RST}")
             out_lines+=("    ${fbar} ${_UI_DIM}${fpct}%${_UI_RST}")
             out_lines+=("")
+            local focus_rule
+            _tg_ui_rulev focus_rule "─" "$(( mw - 4 ))"
+            out_lines+=("  ${_UI_BORDER}${focus_rule}${_UI_RST}")
+            out_lines+=("")
             local ftarget
-            _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 18 ))"
-            out_lines+=("  ${_UI_DIM}Task        ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}  ${_UI_DIM}(t to pick by ID, or select it with j/k on Dashboard/Tasks)${_UI_RST}")
+            _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 14 ))"
+            out_lines+=("  ${_UI_DIM}Task     ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}")
             if [[ "$_FOCUS_STATE" != "idle" && -n "$_FOCUS_TASK_ID" && "$_FOCUS_TASK_ID" != "${_FOCUS_SESSION_TASK_ID:-}" ]]; then
                 local fnext
-                _tg_ui_truncv fnext "$_FOCUS_TASK_TITLE" "$(( mw - 18 ))"
-                out_lines+=("  ${_UI_DIM}Next task   ${_UI_RST}${fnext}  ${_UI_DIM}(used when this session ends)${_UI_RST}")
+                _tg_ui_truncv fnext "$_FOCUS_TASK_TITLE" "$(( mw - 14 ))"
+                out_lines+=("  ${_UI_DIM}Next     ${_UI_RST}${fnext}")
             fi
-            local len_line="  ${_UI_DIM}Next length ${_UI_RST}${_UI_ACCENT}${_FOCUS_PLANNED_MIN} min${_UI_RST}"
-            [[ "$_FOCUS_STATE" != "idle" ]] && len_line+="  ${_UI_DIM}(this session: ${_FOCUS_SESSION_MIN} min)${_UI_RST}"
-            len_line+="   ${_UI_KEY}n${_UI_RST} ${_UI_DIM}type any${_UI_RST}  ${_UI_KEY}+/-${_UI_RST} ${_UI_DIM}5m${_UI_RST}  ${_UI_KEY}</>${_UI_RST} ${_UI_DIM}1m${_UI_RST}"
-            out_lines+=("$len_line")
-            local pline="  ${_UI_DIM}Presets     ${_UI_RST}" pl pname pmin
+            local pline="  ${_UI_DIM}Presets  ${_UI_RST}" pl pname pmin
             while IFS= read -r pl; do
                 pname="${pl%%:*}"; pmin="${pl#*:}"
                 if (( pmin == _FOCUS_PLANNED_MIN )); then
@@ -1775,31 +1775,42 @@ _tg_ui_render_subscreen() {
                     pline+="${_UI_DIM}[${_UI_RST}${pname} ${pmin}m${_UI_DIM}]${_UI_RST} "
                 fi
             done < <(tg_focus_presets)
-            pline+="  ${_UI_KEY}p${_UI_RST} ${_UI_DIM}next preset${_UI_RST}"
+            if [[ "$_FOCUS_STATE" != "idle" && "$_FOCUS_PLANNED_MIN" != "$_FOCUS_SESSION_MIN" ]]; then
+                pline+=" ${_UI_DIM}(next: ${_FOCUS_PLANNED_MIN}m)${_UI_RST}"
+            fi
             out_lines+=("$pline")
-            local auto_txt="auto after each session"
-            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual (b)"
-            out_lines+=("  ${_UI_DIM}Breaks      ${_UI_RST}short ${TG_BREAK_MINUTES:-10}m · long ${TG_LONG_BREAK_MINUTES:-20}m every ${TG_LONG_BREAK_EVERY:-4} sessions · ${auto_txt}   ${_UI_KEY}b${_UI_RST} ${_UI_DIM}break now${_UI_RST}  ${_UI_KEY}B${_UI_RST} ${_UI_DIM}long break${_UI_RST}")
-            local snd="on"
+            local auto_txt="auto after session"
+            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual (press b)"
+            out_lines+=("  ${_UI_DIM}Breaks   ${_UI_RST}short ${TG_BREAK_MINUTES:-10}m · long ${TG_LONG_BREAK_MINUTES:-20}m every ${TG_LONG_BREAK_EVERY:-4} sessions · ${auto_txt}")
+            local snd="on (session & break end)"
             [[ "${TG_SOUND_ENABLED:-true}" != "true" ]] && snd="off"
-            out_lines+=("  ${_UI_DIM}Sound       ${_UI_RST}${snd} when a session or break ends")
+            out_lines+=("  ${_UI_DIM}Sound    ${_UI_RST}${snd}")
             out_lines+=("")
             out_lines+=("  ${_UI_BOLD}Recent sessions${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
                 _tg_ui_cached "focus_hist" 5 _tg_ui_q_focus_history
                 if [[ -n "$_UI_CACHE_OUT" ]]; then
-                    local fline
-                    while IFS= read -r fline; do
-                        out_lines+=("  $(_tg_ui_truncate "$fline" "$((mw - 2))")")
+                    local sid stask splan sact sstat sstart scol st_trunc
+                    local task_w=$(( mw - 42 ))
+                    (( task_w < 14 )) && task_w=14
+                    (( task_w > 34 )) && task_w=34
+                    while IFS=$'\x1f' read -r sid stask splan sact sstat sstart; do
+                        [[ -z "$sid" ]] && continue
+                        scol="$_UI_DIM"
+                        [[ "$sstat" == "completed" ]] && scol="$_UI_GREEN"
+                        [[ "$sstat" == "running" ]] && scol="$_UI_CYAN"
+                        [[ "$sstat" == "interrupted" || "$sstat" == "stopped" ]] && scol="$_UI_YELLOW"
+                        _tg_ui_truncv st_trunc "$stask" "$task_w"
+                        out_lines+=("  ${_UI_DIM}#${sid}${_UI_RST}  $(printf "%-${task_w}s" "$st_trunc")  ${_UI_DIM}${splan}/${sact}${_UI_RST}  ${scol}${sstat}${_UI_RST}  ${_UI_DIM}${sstart}${_UI_RST}")
                     done <<< "$_UI_CACHE_OUT"
                 else
-                    out_lines+=("  ${_UI_DIM}No focus sessions recorded yet.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}No focus sessions yet.${_UI_RST}")
                 fi
             else
                 out_lines+=("  ${_UI_YELLOW}Database offline.${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "Space Start/Pause/Skip break|S Stop|n Set time|+/- 5m|</> 1m|p Preset|b Break|t Task|q Back" out_lines
+                "Space Start/Pause/Skip break|S Stop|n Set time|+/- 5m|</> 1m|p Preset|b Break|B Long break|t Task|q Back" out_lines
             ;;
         4)
             _UI_PANEL_TITLE="System Monitor ${_UI_DIM}live"
@@ -2126,63 +2137,146 @@ _tg_ui_render_subscreen() {
         A)
             _UI_PANEL_TITLE="Alerts"
             local cpu_t="${TG_CPU_THRESHOLD:-90}" mem_t="${TG_MEMORY_THRESHOLD:-90}" disk_t="${TG_DISK_THRESHOLD:-85}"
-            local cpu_st="${_UI_GREEN}[OK]${_UI_RST}" mem_st="${_UI_GREEN}[OK]${_UI_RST}" disk_st="${_UI_GREEN}[OK]${_UI_RST}"
-            (( _SYS_CPU_PCT >= cpu_t )) && cpu_st="${_UI_RED}[ALERT]${_UI_RST}"
-            (( _SYS_MEM_PCT >= mem_t )) && mem_st="${_UI_RED}[ALERT]${_UI_RST}"
-            (( _SYS_DISK_PCT >= disk_t )) && disk_st="${_UI_RED}[ALERT]${_UI_RST}"
+            local dl_warn="${TG_DEADLINE_WARN_HOURS:-2}"
+            local cpu_col="$_UI_GREEN" cpu_lbl="OK" mem_col="$_UI_GREEN" mem_lbl="OK" disk_col="$_UI_GREEN" disk_lbl="OK"
+            (( _SYS_CPU_PCT >= cpu_t )) && { cpu_col="$_UI_RED"; cpu_lbl="ALERT"; }
+            (( _SYS_MEM_PCT >= mem_t )) && { mem_col="$_UI_RED"; mem_lbl="ALERT"; }
+            (( _SYS_DISK_PCT >= disk_t )) && { disk_col="$_UI_RED"; disk_lbl="ALERT"; }
 
-            out_lines+=("  CPU    : ${_SYS_CPU_PCT}% / ${cpu_t}% threshold  ${cpu_st}")
-            out_lines+=("  Memory : ${_SYS_MEM_PCT}% / ${mem_t}% threshold  ${mem_st}")
-            out_lines+=("  Disk   : ${_SYS_DISK_PCT}% / ${disk_t}% threshold  ${disk_st}")
-            out_lines+=("  Cooldown: ${TG_ALERT_COOLDOWN_MINUTES:-30}m  |  Desktop Notify: ${TG_NOTIFICATION_ENABLED:-true}")
+            local alerts_line
+            if (( mw >= 108 )); then
+                local c_bar m_bar d_bar
+                _tg_ui_barv c_bar "$_SYS_CPU_PCT" 8 "$cpu_t"
+                _tg_ui_barv m_bar "$_SYS_MEM_PCT" 8 "$mem_t"
+                _tg_ui_barv d_bar "$_SYS_DISK_PCT" 8 "$disk_t"
+                alerts_line="  ${_UI_DIM}CPU${_UI_RST} ${_SYS_CPU_PCT}%/${cpu_t}% ${c_bar} ${cpu_col}● ${cpu_lbl}${_UI_RST}   ${_UI_DIM}Mem${_UI_RST} ${_SYS_MEM_PCT}%/${mem_t}% ${m_bar} ${mem_col}● ${mem_lbl}${_UI_RST}   ${_UI_DIM}Disk${_UI_RST} ${_SYS_DISK_PCT}%/${disk_t}% ${d_bar} ${disk_col}● ${disk_lbl}${_UI_RST}"
+            else
+                alerts_line="  ${_UI_DIM}CPU${_UI_RST} ${_SYS_CPU_PCT}%/${cpu_t}% ${cpu_col}● ${cpu_lbl}${_UI_RST}  ${_UI_DIM}·  Mem${_UI_RST} ${_SYS_MEM_PCT}%/${mem_t}% ${mem_col}● ${mem_lbl}${_UI_RST}  ${_UI_DIM}·  Disk${_UI_RST} ${_SYS_DISK_PCT}%/${disk_t}% ${disk_col}● ${disk_lbl}${_UI_RST}"
+            fi
+            out_lines+=("$alerts_line")
+            local notify_txt="off"
+            [[ "${TG_NOTIFICATION_ENABLED:-true}" == "true" ]] && notify_txt="on"
+            out_lines+=("  ${_UI_DIM}Cooldown ${TG_ALERT_COOLDOWN_MINUTES:-30}m · Desktop notify ${notify_txt} · Deadline warn ${dl_warn}h before${_UI_RST}")
+            local alerts_rule
+            _tg_ui_rulev alerts_rule "─" "$(( mw - 4 ))"
+            out_lines+=("  ${_UI_BORDER}${alerts_rule}${_UI_RST}")
             out_lines+=("")
-            out_lines+=("${_UI_CYAN}Recent Alert Events:${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
                 _tg_ui_cached "alerts" 5 _tg_ui_q_alerts
+                local alert_total=0 alert_unacked=0
+                local aid asev amsg acreated aack
                 if [[ -n "$_UI_CACHE_OUT" ]]; then
-                    local al_line
-                    while IFS= read -r al_line; do
-                        out_lines+=("  $(_tg_ui_truncate "$al_line" "$((mw - 2))")")
+                    while IFS=$'\x1f' read -r aid asev amsg acreated aack; do
+                        [[ -z "$aid" ]] && continue
+                        alert_total=$(( alert_total + 1 ))
+                        [[ -z "$aack" ]] && alert_unacked=$(( alert_unacked + 1 ))
+                    done <<< "$_UI_CACHE_OUT"
+                fi
+                out_lines+=("  ${_UI_BOLD}Recent alerts${_UI_RST}  ${_UI_DIM}${alert_total} shown · ${alert_unacked} unacknowledged${_UI_RST}")
+                if (( alert_total > 0 )); then
+                    local acol amsg_trunc msg_w=$(( mw - 38 ))
+                    (( msg_w < 16 )) && msg_w=16
+                    out_lines+=("  ${_UI_DIM}$(printf '%-4s  %-8s  %-'$msg_w's  %-11s  %s' "ID" "LEVEL" "MESSAGE" "TIME" "STATUS")${_UI_RST}")
+                    while IFS=$'\x1f' read -r aid asev amsg acreated aack; do
+                        [[ -z "$aid" ]] && continue
+                        acol="$_UI_CYAN"
+                        [[ "$asev" == "warning" || "$asev" == "medium" ]] && acol="$_UI_YELLOW"
+                        [[ "$asev" == "critical" || "$asev" == "high" || "$asev" == "error" ]] && acol="$_UI_RED"
+                        _tg_ui_truncv amsg_trunc "$amsg" "$msg_w"
+                        local ast_txt="open"
+                        [[ -n "$aack" ]] && ast_txt="ack"
+                        out_lines+=("  ${_UI_DIM}$(printf '#%-3s' "$aid")${_UI_RST}  ${acol}$(printf '%-8s' "$asev")${_UI_RST}  $(printf "%-${msg_w}s" "$amsg_trunc")  ${_UI_DIM}${acreated}  ${ast_txt}${_UI_RST}")
                     done <<< "$_UI_CACHE_OUT"
                 else
-                    out_lines+=("  ${_UI_DIM}No alerts recorded. Run 'tg alerts check' or 'tg alerts enable'.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}No recent alerts.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}Watches CPU ≥${cpu_t}%, memory ≥${mem_t}%, disk ≥${disk_t}%, and deadlines ${dl_warn}h ahead.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}Press ${_UI_KEY}c${_UI_DIM} to check now, or run 'tg alerts enable' for periodic checks.${_UI_RST}")
                 fi
+            else
+                out_lines+=("  ${_UI_BOLD}Recent alerts${_UI_RST}")
+                out_lines+=("  ${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" "c Run check now|k Acknowledge all|r Refresh|q Back" out_lines
             ;;
         *)
-            _UI_PANEL_TITLE="Keyboard Shortcuts"
-            out_lines+=("  ${_UI_BOLD}Navigation${_UI_RST}")
-            out_lines+=("  [1]..[8], [A]   Switch screens (Dashboard, Tasks, Focus, System, AI, Reports, Calendar, Diary, Alerts)")
-            out_lines+=("  [Tab]           Cycle screens        [q] / [Esc]  Back to Dashboard (quit from Dashboard)")
-            out_lines+=("  [j]/[k], ↓/↑    Move selection       [g] / [G]    First / last task")
-            out_lines+=("  ${_UI_BOLD}Tasks${_UI_RST}")
-            out_lines+=("  [x] / [Enter]   Complete or reopen   [i]          Mark in progress")
-            out_lines+=("  [a] [e] [d]     Add, edit, delete (asks for confirmation)")
-            out_lines+=("  [v] / [/]       All vs active tasks / search (Tasks screen)")
-            out_lines+=("  ${_UI_BOLD}Focus${_UI_RST}")
-            out_lines+=("  [Space] / [f]   Start / pause / resume the focus timer   [S] Stop & save")
-            out_lines+=("  The task under ▸ (Dashboard / Tasks) is the focus task; a running session keeps its own.")
-            out_lines+=("  [n]             Type any length (1-600 min, 1h30) or a preset name")
-            out_lines+=("  [+]/[-] [<]/[>] Length ±5 / ±1 min   [p] Next preset   [t] Choose task (Focus screen)")
-            out_lines+=("  [b] / [B]       Start a short / long break  (Space during a break: skip it and focus)")
-            out_lines+=("  ${_UI_BOLD}Calendar [7]${_UI_RST}")
-            out_lines+=("  [h]/[l] ←/→     Previous / next day  [j]/[k] ↓/↑  Next / previous week")
-            out_lines+=("  [[] / []]       Previous / next month [t] Today   [a] Add a task due that day   [w] Diary for that day")
-            out_lines+=("  ${_UI_BOLD}Diary [8]${_UI_RST}")
-            out_lines+=("  [w]             Write today's page in your editor (from any screen), then rate the day 1-10")
-            out_lines+=("  [e] / [Enter]   Edit the selected day   [m] Set its mood   [d] Delete it   [/] Search")
-            out_lines+=("  [J] / [K]       Scroll a long page      [E] Export everything to Markdown")
-            out_lines+=("  ${_UI_BOLD}AI [5]${_UI_RST}")
-            out_lines+=("  [p] / [P]       Ask / plan my day    [m] Switch default model    [t] Draft a task")
-            out_lines+=("  [L] / [U]       Load model into RAM / unload it (free RAM)")
-            out_lines+=("  ${_UI_BOLD}Command mode [:]${_UI_RST}")
-            out_lines+=("  :task add <title> | :task done|start|reopen|delete <id> | :focus start [min] | :focus stop")
-            out_lines+=("  :focus 37 | :focus pomodoro | :focus break [long] | :focus skip")
-            out_lines+=("  :tasks :focus :system :ai :reports :calendar [YYYY-MM] :diary [DATE|search TEXT|export] :alerts :help :q")
-            out_lines+=("  :theme <default|nord|gruvbox|mono>   :ai load|unload|use <model>")
-            out_lines+=("  ${_UI_BOLD}Other${_UI_RST}")
-            out_lines+=("  [r] Refresh   [T] Next theme (${TG_UI_THEME:-default})   [Q] / [Ctrl+C] Quit (focus sessions keep running)")
+            _UI_PANEL_TITLE="Help"
+            if (( mw >= 96 )); then
+                local col_w=$(( (mw - 6) / 2 ))
+                local -a hl=() hr=()
+                hl+=(
+                    "  ${_UI_BOLD}Navigation${_UI_RST}"
+                    "  ${_UI_KEY}1-8, A   ${_UI_RST} Switch screen"
+                    "  ${_UI_KEY}Tab      ${_UI_RST} Cycle screens"
+                    "  ${_UI_KEY}j/k ↑/↓  ${_UI_RST} Move or scroll"
+                    "  ${_UI_KEY}g / G    ${_UI_RST} First / last task"
+                    "  ${_UI_KEY}q / Esc  ${_UI_RST} Back (quit on Dashboard)"
+                    ""
+                    "  ${_UI_BOLD}Focus ${_UI_DIM}3 · task under ▸${_UI_RST}"
+                    "  ${_UI_KEY}Space / f${_UI_RST} Start, pause, or skip break"
+                    "  ${_UI_KEY}S        ${_UI_RST} Stop & save session"
+                    "  ${_UI_KEY}n        ${_UI_RST} Set length (1-600m, 1h30, preset)"
+                    "  ${_UI_KEY}+/- </>  ${_UI_RST} Length ±5 / ±1 min"
+                    "  ${_UI_KEY}p / t    ${_UI_RST} Next preset / pick task"
+                    "  ${_UI_KEY}b / B    ${_UI_RST} Short / long break"
+                    ""
+                    "  ${_UI_BOLD}AI ${_UI_DIM}5${_UI_RST}"
+                    "  ${_UI_KEY}Enter / p${_UI_RST} Ask (streams inline)"
+                    "  ${_UI_KEY}P        ${_UI_RST} Plan my day"
+                    "  ${_UI_KEY}t        ${_UI_RST} Draft a task (review first)"
+                    "  ${_UI_KEY}j/k      ${_UI_RST} Scroll chat history"
+                    "  ${_UI_KEY}m / c    ${_UI_RST} Switch model / clear chat"
+                    "  ${_UI_KEY}L / U    ${_UI_RST} Load / unload model RAM"
+                )
+                hr+=(
+                    "  ${_UI_BOLD}Tasks ${_UI_DIM}2${_UI_RST}"
+                    "  ${_UI_KEY}x / Enter${_UI_RST} Complete or reopen"
+                    "  ${_UI_KEY}i        ${_UI_RST} Mark in progress"
+                    "  ${_UI_KEY}a / e / d${_UI_RST} Add, edit, delete (confirm)"
+                    "  ${_UI_KEY}v / /    ${_UI_RST} All vs active / search"
+                    ""
+                    "  ${_UI_BOLD}Calendar ${_UI_DIM}7${_UI_RST}"
+                    "  ${_UI_KEY}h/l ←/→  ${_UI_RST} Prev/next day   ${_UI_KEY}j/k ↑/↓${_UI_RST} Prev/next week"
+                    "  ${_UI_KEY}[ / ]    ${_UI_RST} Previous / next month"
+                    "  ${_UI_KEY}t / a / w${_UI_RST} Today, add due, diary that day"
+                    ""
+                    "  ${_UI_BOLD}Diary ${_UI_DIM}8${_UI_RST}"
+                    "  ${_UI_KEY}w        ${_UI_RST} Write today (editor, mood 1-10)"
+                    "  ${_UI_KEY}e / m / d${_UI_RST} Edit, mood, delete"
+                    "  ${_UI_KEY}J/K / / E${_UI_RST} Scroll, search, export MD"
+                    ""
+                    "  ${_UI_BOLD}Commands ${_UI_DIM}:${_UI_RST}"
+                    "  ${_UI_DIM}:task add|done|start|reopen|delete <id>${_UI_RST}"
+                    "  ${_UI_DIM}:focus start [min]|stop|preset|break [long]|skip${_UI_RST}"
+                    "  ${_UI_DIM}:theme <default|nord|gruvbox|mono>${_UI_RST}"
+                    "  ${_UI_DIM}:ai load|unload|use <model>${_UI_RST}"
+                    "  ${_UI_DIM}:tasks :focus :system :ai :reports :calendar [YYYY-MM]${_UI_RST}"
+                    "  ${_UI_DIM}:diary [DATE|search|export] :alerts :help :q${_UI_RST}"
+                )
+                local hrows=${#hl[@]} hi hlp
+                (( ${#hr[@]} > hrows )) && hrows=${#hr[@]}
+                for (( hi = 0; hi < hrows; hi++ )); do
+                    _tg_ui_padv hlp "${hl[hi]:-}" "$col_w"
+                    out_lines+=("${hlp}  ${hr[hi]:-}")
+                done
+                out_lines+=("  ${_UI_KEY}Mouse${_UI_RST} Click/wheel   ${_UI_KEY}r${_UI_RST} Refresh   ${_UI_KEY}T${_UI_RST} Theme (${TG_UI_THEME:-default})   ${_UI_KEY}Q/Ctrl+C${_UI_RST} Quit ${_UI_DIM}(focus keeps running)${_UI_RST}")
+            else
+                out_lines+=(
+                    "  ${_UI_BOLD}Navigation${_UI_RST}"
+                    "  ${_UI_KEY}1-8, A   ${_UI_RST} Switch screen   ${_UI_KEY}Tab${_UI_RST} Next   ${_UI_KEY}q/Esc${_UI_RST} Back"
+                    "  ${_UI_KEY}j/k ↑/↓  ${_UI_RST} Move or scroll  ${_UI_KEY}g/G${_UI_RST} First/last"
+                    "  ${_UI_BOLD}Tasks ${_UI_DIM}2${_UI_RST}"
+                    "  ${_UI_KEY}x/Enter  ${_UI_RST} Done/reopen   ${_UI_KEY}i${_UI_RST} Start   ${_UI_KEY}a/e/d${_UI_RST} Add/edit/del"
+                    "  ${_UI_KEY}v / /    ${_UI_RST} All vs active / search"
+                    "  ${_UI_BOLD}Focus ${_UI_DIM}3${_UI_RST}"
+                    "  ${_UI_KEY}Space/f  ${_UI_RST} Start/pause/skip   ${_UI_KEY}S${_UI_RST} Stop   ${_UI_KEY}n${_UI_RST} Length"
+                    "  ${_UI_KEY}+/- </>  ${_UI_RST} ±5 / ±1m   ${_UI_KEY}p${_UI_RST} Preset   ${_UI_KEY}t${_UI_RST} Task   ${_UI_KEY}b/B${_UI_RST} Break"
+                    "  ${_UI_BOLD}Calendar ${_UI_DIM}7${_UI_RST}  ${_UI_KEY}h/l j/k${_UI_RST} Day/week  ${_UI_KEY}[/]${_UI_RST} Month  ${_UI_KEY}t/a/w${_UI_RST} Today/add/diary"
+                    "  ${_UI_BOLD}Diary ${_UI_DIM}8${_UI_RST}     ${_UI_KEY}w${_UI_RST} Write  ${_UI_KEY}e/m/d${_UI_RST} Edit/mood/del  ${_UI_KEY}J/K / E${_UI_RST} Scroll/find/export"
+                    "  ${_UI_BOLD}AI ${_UI_DIM}5${_UI_RST}        ${_UI_KEY}Enter/p${_UI_RST} Ask  ${_UI_KEY}t${_UI_RST} Task  ${_UI_KEY}P${_UI_RST} Plan  ${_UI_KEY}m/c${_UI_RST} Model/clear  ${_UI_KEY}L/U${_UI_RST} RAM"
+                    "  ${_UI_BOLD}Commands${_UI_RST}    ${_UI_DIM}:task :focus :theme :ai :tasks :calendar :diary :alerts :q${_UI_RST}"
+                    "  ${_UI_BOLD}Other${_UI_RST}       ${_UI_KEY}r${_UI_RST} Refresh  ${_UI_KEY}T${_UI_RST} Theme (${TG_UI_THEME:-default})  ${_UI_KEY}Q${_UI_RST} Quit  ${_UI_DIM}Mouse supported${_UI_RST}"
+                )
+            fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" "Esc/q Back to Dashboard|T Next theme|Q Quit" out_lines
             ;;
     esac
@@ -3357,7 +3451,7 @@ _tg_ui_render_diary() {
         return 0
     fi
 
-    # Stats
+    # Stats (single compact line so the entry gets more vertical room)
     local avg="–" acol="$_UI_DIM" alabel=""
     if (( ${_DS_RATED:-0} > 0 )); then
         avg="$(( _DS_AVG10 / 10 )).$(( _DS_AVG10 % 10 ))"
@@ -3365,12 +3459,19 @@ _tg_ui_render_diary() {
         tg_diary_mood_label alabel $(( (_DS_AVG10 + 5) / 10 ))
         alabel=" ${alabel}"
     fi
-    _rd_out+=("${_UI_DIM}Last 30 days${_UI_RST}  ${_DS_ENTRIES:-0} entries · avg mood ${acol}${avg}${alabel}${_UI_RST} · ${_UI_GREEN}${_DS_GREAT:-0} great ${_DS_GOOD:-0} good${_UI_RST} ${_UI_YELLOW}${_DS_OKAY:-0} okay${_UI_RST} ${_UI_RED}${_DS_BAD:-0} bad ${_DS_AWFUL:-0} awful${_UI_RST}")
-    _rd_out+=("${_UI_DIM}Mood, last 14 days${_UI_RST}  ${_UI_ACCENT}${_DS_SPARK:-}${_UI_RST}   ${_UI_DIM}Streak${_UI_RST} ${_UI_BOLD}${_DS_STREAK:-0}${_UI_RST} day(s) in a row ${_UI_DIM}(best ${_DS_BEST:-0})${_UI_RST}")
+    local ent_word="entries"
+    (( ${_DS_ENTRIES:-0} == 1 )) && ent_word="entry"
+    local stats_line="  ${_UI_DIM}30d${_UI_RST} ${_DS_ENTRIES:-0} ${ent_word} · avg ${acol}${avg}${alabel}${_UI_RST}"
+    [[ -n "${_DS_SPARK:-}" ]] && stats_line+=" · ${_UI_DIM}14d${_UI_RST} ${_UI_ACCENT}${_DS_SPARK}${_UI_RST}"
+    stats_line+=" · ${_UI_DIM}streak${_UI_RST} ${_UI_BOLD}${_DS_STREAK:-0}d${_UI_RST} ${_UI_DIM}(best ${_DS_BEST:-0}d)${_UI_RST}"
+    if (( mw >= 114 )); then
+        stats_line+="  ${_UI_DIM}|${_UI_RST}  ${_UI_GREEN}${_DS_GREAT:-0} great · ${_DS_GOOD:-0} good${_UI_RST} · ${_UI_YELLOW}${_DS_OKAY:-0} okay${_UI_RST} · ${_UI_RED}${_DS_BAD:-0} bad · ${_DS_AWFUL:-0} awful${_UI_RST}"
+    fi
+    _rd_out+=("$stats_line")
     local rule
     _tg_ui_rulev rule "─" "$mw"
     _rd_out+=("${_UI_BORDER}${rule}${_UI_RST}")
-    local avail=$(( body_rows - 3 ))
+    local avail=$(( body_rows - 2 ))
     (( avail < 3 )) && avail=3
 
     local two="false" lw rw list_rows read_rows
@@ -3390,8 +3491,8 @@ _tg_ui_render_diary() {
     local start=0 i row ds mood body upd flag y m d wd mon label dots mcol cell
     local -a wnames=(Sun Mon Tue Wed Thu Fri Sat)
     (( _UI_DIARY_IDX >= list_rows )) && start=$(( _UI_DIARY_IDX - list_rows + 1 ))
-    _UI_DIARY_Y1=7
-    _UI_DIARY_Y2=$(( 6 + list_rows ))
+    _UI_DIARY_Y1=6
+    _UI_DIARY_Y2=$(( 5 + list_rows ))
     _UI_DIARY_LIST_X2=$(( 2 + lw ))
     _UI_DIARY_OFFSET="$start"
     _UI_DIARY_TWO="$two"
