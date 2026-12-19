@@ -1603,18 +1603,18 @@ SQL
 _tg_ui_q_alerts() {
     if [[ "$_DB_ACTIVE_BACKEND" == "sqlite" ]]; then
         _tg_ui_quiet_sqlite "
-            SELECT id, severity, SUBSTR(message, 1, 56) AS message,
-                   strftime('%m-%d %H:%M', created_at, 'localtime') AS created,
-                   CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+            SELECT id, severity, SUBSTR(message, 1, 56),
+                   strftime('%m-%d %H:%M', created_at, 'localtime'),
+                   CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END
             FROM alert_events
             ORDER BY datetime(created_at) DESC
             LIMIT 6;
-        " -header -column
+        " -noheader -separator $'\x1f'
     else
-        _tg_ui_quiet_psql -f - <<'SQL'
-SELECT id, severity, LEFT(message, 56) AS message,
-       TO_CHAR(created_at, 'MM-DD HH24:MI') AS created,
-       CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END AS ack
+        _tg_ui_quiet_psql -t -A -F $'\x1f' -P "null=-" -f - <<'SQL'
+SELECT id, severity, LEFT(message, 56),
+       TO_CHAR(created_at, 'MM-DD HH24:MI'),
+       CASE WHEN acknowledged_at IS NULL THEN '' ELSE 'ack' END
 FROM alert_events
 ORDER BY created_at DESC
 LIMIT 6;
@@ -1779,10 +1779,10 @@ _tg_ui_render_subscreen() {
                 pline+=" ${_UI_DIM}(next: ${_FOCUS_PLANNED_MIN}m)${_UI_RST}"
             fi
             out_lines+=("$pline")
-            local auto_txt="auto"
-            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual"
-            out_lines+=("  ${_UI_DIM}Breaks   ${_UI_RST}${TG_BREAK_MINUTES:-10}m short · ${TG_LONG_BREAK_MINUTES:-20}m long (every ${TG_LONG_BREAK_EVERY:-4}) · ${auto_txt}")
-            local snd="on"
+            local auto_txt="auto after session"
+            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual (press b)"
+            out_lines+=("  ${_UI_DIM}Breaks   ${_UI_RST}short ${TG_BREAK_MINUTES:-10}m · long ${TG_LONG_BREAK_MINUTES:-20}m every ${TG_LONG_BREAK_EVERY:-4} sessions · ${auto_txt}")
+            local snd="on (session & break end)"
             [[ "${TG_SOUND_ENABLED:-true}" != "true" ]] && snd="off"
             out_lines+=("  ${_UI_DIM}Sound    ${_UI_RST}${snd}")
             out_lines+=("")
@@ -2053,27 +2053,64 @@ _tg_ui_render_subscreen() {
         A)
             _UI_PANEL_TITLE="Alerts"
             local cpu_t="${TG_CPU_THRESHOLD:-90}" mem_t="${TG_MEMORY_THRESHOLD:-90}" disk_t="${TG_DISK_THRESHOLD:-85}"
-            local cpu_st="${_UI_GREEN}[OK]${_UI_RST}" mem_st="${_UI_GREEN}[OK]${_UI_RST}" disk_st="${_UI_GREEN}[OK]${_UI_RST}"
-            (( _SYS_CPU_PCT >= cpu_t )) && cpu_st="${_UI_RED}[ALERT]${_UI_RST}"
-            (( _SYS_MEM_PCT >= mem_t )) && mem_st="${_UI_RED}[ALERT]${_UI_RST}"
-            (( _SYS_DISK_PCT >= disk_t )) && disk_st="${_UI_RED}[ALERT]${_UI_RST}"
+            local dl_warn="${TG_DEADLINE_WARN_HOURS:-2}"
+            local cpu_col="$_UI_GREEN" cpu_lbl="OK" mem_col="$_UI_GREEN" mem_lbl="OK" disk_col="$_UI_GREEN" disk_lbl="OK"
+            (( _SYS_CPU_PCT >= cpu_t )) && { cpu_col="$_UI_RED"; cpu_lbl="ALERT"; }
+            (( _SYS_MEM_PCT >= mem_t )) && { mem_col="$_UI_RED"; mem_lbl="ALERT"; }
+            (( _SYS_DISK_PCT >= disk_t )) && { disk_col="$_UI_RED"; disk_lbl="ALERT"; }
 
-            out_lines+=("  CPU    : ${_SYS_CPU_PCT}% / ${cpu_t}% threshold  ${cpu_st}")
-            out_lines+=("  Memory : ${_SYS_MEM_PCT}% / ${mem_t}% threshold  ${mem_st}")
-            out_lines+=("  Disk   : ${_SYS_DISK_PCT}% / ${disk_t}% threshold  ${disk_st}")
-            out_lines+=("  Cooldown: ${TG_ALERT_COOLDOWN_MINUTES:-30}m  |  Desktop Notify: ${TG_NOTIFICATION_ENABLED:-true}")
+            local alerts_line
+            if (( mw >= 108 )); then
+                local c_bar m_bar d_bar
+                _tg_ui_barv c_bar "$_SYS_CPU_PCT" 8 "$cpu_t"
+                _tg_ui_barv m_bar "$_SYS_MEM_PCT" 8 "$mem_t"
+                _tg_ui_barv d_bar "$_SYS_DISK_PCT" 8 "$disk_t"
+                alerts_line="  ${_UI_DIM}CPU${_UI_RST} ${_SYS_CPU_PCT}%/${cpu_t}% ${c_bar} ${cpu_col}● ${cpu_lbl}${_UI_RST}   ${_UI_DIM}Mem${_UI_RST} ${_SYS_MEM_PCT}%/${mem_t}% ${m_bar} ${mem_col}● ${mem_lbl}${_UI_RST}   ${_UI_DIM}Disk${_UI_RST} ${_SYS_DISK_PCT}%/${disk_t}% ${d_bar} ${disk_col}● ${disk_lbl}${_UI_RST}"
+            else
+                alerts_line="  ${_UI_DIM}CPU${_UI_RST} ${_SYS_CPU_PCT}%/${cpu_t}% ${cpu_col}● ${cpu_lbl}${_UI_RST}  ${_UI_DIM}·  Mem${_UI_RST} ${_SYS_MEM_PCT}%/${mem_t}% ${mem_col}● ${mem_lbl}${_UI_RST}  ${_UI_DIM}·  Disk${_UI_RST} ${_SYS_DISK_PCT}%/${disk_t}% ${disk_col}● ${disk_lbl}${_UI_RST}"
+            fi
+            out_lines+=("$alerts_line")
+            local notify_txt="off"
+            [[ "${TG_NOTIFICATION_ENABLED:-true}" == "true" ]] && notify_txt="on"
+            out_lines+=("  ${_UI_DIM}Cooldown ${TG_ALERT_COOLDOWN_MINUTES:-30}m · Desktop notify ${notify_txt} · Deadline warn ${dl_warn}h before${_UI_RST}")
+            local alerts_rule
+            _tg_ui_rulev alerts_rule "─" "$(( mw - 4 ))"
+            out_lines+=("  ${_UI_BORDER}${alerts_rule}${_UI_RST}")
             out_lines+=("")
-            out_lines+=("${_UI_CYAN}Recent Alert Events:${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
                 _tg_ui_cached "alerts" 5 _tg_ui_q_alerts
+                local alert_total=0 alert_unacked=0
+                local aid asev amsg acreated aack
                 if [[ -n "$_UI_CACHE_OUT" ]]; then
-                    local al_line
-                    while IFS= read -r al_line; do
-                        out_lines+=("  $(_tg_ui_truncate "$al_line" "$((mw - 2))")")
+                    while IFS=$'\x1f' read -r aid asev amsg acreated aack; do
+                        [[ -z "$aid" ]] && continue
+                        alert_total=$(( alert_total + 1 ))
+                        [[ -z "$aack" ]] && alert_unacked=$(( alert_unacked + 1 ))
+                    done <<< "$_UI_CACHE_OUT"
+                fi
+                out_lines+=("  ${_UI_BOLD}Recent alerts${_UI_RST}  ${_UI_DIM}${alert_total} shown · ${alert_unacked} unacknowledged${_UI_RST}")
+                if (( alert_total > 0 )); then
+                    local acol amsg_trunc msg_w=$(( mw - 38 ))
+                    (( msg_w < 16 )) && msg_w=16
+                    out_lines+=("  ${_UI_DIM}$(printf '%-4s  %-8s  %-'$msg_w's  %-11s  %s' "ID" "LEVEL" "MESSAGE" "TIME" "STATUS")${_UI_RST}")
+                    while IFS=$'\x1f' read -r aid asev amsg acreated aack; do
+                        [[ -z "$aid" ]] && continue
+                        acol="$_UI_CYAN"
+                        [[ "$asev" == "warning" || "$asev" == "medium" ]] && acol="$_UI_YELLOW"
+                        [[ "$asev" == "critical" || "$asev" == "high" || "$asev" == "error" ]] && acol="$_UI_RED"
+                        _tg_ui_truncv amsg_trunc "$amsg" "$msg_w"
+                        local ast_txt="open"
+                        [[ -n "$aack" ]] && ast_txt="ack"
+                        out_lines+=("  ${_UI_DIM}$(printf '#%-3s' "$aid")${_UI_RST}  ${acol}$(printf '%-8s' "$asev")${_UI_RST}  $(printf "%-${msg_w}s" "$amsg_trunc")  ${_UI_DIM}${acreated}  ${ast_txt}${_UI_RST}")
                     done <<< "$_UI_CACHE_OUT"
                 else
-                    out_lines+=("  ${_UI_DIM}No alerts recorded. Run 'tg alerts check' or 'tg alerts enable'.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}No recent alerts.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}Watches CPU ≥${cpu_t}%, memory ≥${mem_t}%, disk ≥${disk_t}%, and deadlines ${dl_warn}h ahead.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}Press ${_UI_KEY}c${_UI_DIM} to check now, or run 'tg alerts enable' for periodic checks.${_UI_RST}")
                 fi
+            else
+                out_lines+=("  ${_UI_BOLD}Recent alerts${_UI_RST}")
+                out_lines+=("  ${_UI_YELLOW}Database offline. Run: tg db check${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" "c Run check now|k Acknowledge all|r Refresh|q Back" out_lines
             ;;
@@ -3251,7 +3288,7 @@ _tg_ui_render_diary() {
         return 0
     fi
 
-    # Stats
+    # Stats (single compact line so the entry gets more vertical room)
     local avg="–" acol="$_UI_DIM" alabel=""
     if (( ${_DS_RATED:-0} > 0 )); then
         avg="$(( _DS_AVG10 / 10 )).$(( _DS_AVG10 % 10 ))"
@@ -3259,12 +3296,19 @@ _tg_ui_render_diary() {
         tg_diary_mood_label alabel $(( (_DS_AVG10 + 5) / 10 ))
         alabel=" ${alabel}"
     fi
-    _rd_out+=("${_UI_DIM}Last 30 days${_UI_RST}  ${_DS_ENTRIES:-0} entries · avg mood ${acol}${avg}${alabel}${_UI_RST} · ${_UI_GREEN}${_DS_GREAT:-0} great ${_DS_GOOD:-0} good${_UI_RST} ${_UI_YELLOW}${_DS_OKAY:-0} okay${_UI_RST} ${_UI_RED}${_DS_BAD:-0} bad ${_DS_AWFUL:-0} awful${_UI_RST}")
-    _rd_out+=("${_UI_DIM}Mood, last 14 days${_UI_RST}  ${_UI_ACCENT}${_DS_SPARK:-}${_UI_RST}   ${_UI_DIM}Streak${_UI_RST} ${_UI_BOLD}${_DS_STREAK:-0}${_UI_RST} day(s) in a row ${_UI_DIM}(best ${_DS_BEST:-0})${_UI_RST}")
+    local ent_word="entries"
+    (( ${_DS_ENTRIES:-0} == 1 )) && ent_word="entry"
+    local stats_line="  ${_UI_DIM}30d${_UI_RST} ${_DS_ENTRIES:-0} ${ent_word} · avg ${acol}${avg}${alabel}${_UI_RST}"
+    [[ -n "${_DS_SPARK:-}" ]] && stats_line+=" · ${_UI_DIM}14d${_UI_RST} ${_UI_ACCENT}${_DS_SPARK}${_UI_RST}"
+    stats_line+=" · ${_UI_DIM}streak${_UI_RST} ${_UI_BOLD}${_DS_STREAK:-0}d${_UI_RST} ${_UI_DIM}(best ${_DS_BEST:-0}d)${_UI_RST}"
+    if (( mw >= 114 )); then
+        stats_line+="  ${_UI_DIM}|${_UI_RST}  ${_UI_GREEN}${_DS_GREAT:-0} great · ${_DS_GOOD:-0} good${_UI_RST} · ${_UI_YELLOW}${_DS_OKAY:-0} okay${_UI_RST} · ${_UI_RED}${_DS_BAD:-0} bad · ${_DS_AWFUL:-0} awful${_UI_RST}"
+    fi
+    _rd_out+=("$stats_line")
     local rule
     _tg_ui_rulev rule "─" "$mw"
     _rd_out+=("${_UI_BORDER}${rule}${_UI_RST}")
-    local avail=$(( body_rows - 3 ))
+    local avail=$(( body_rows - 2 ))
     (( avail < 3 )) && avail=3
 
     local two="false" lw rw list_rows read_rows
@@ -3284,8 +3328,8 @@ _tg_ui_render_diary() {
     local start=0 i row ds mood body upd flag y m d wd mon label dots mcol cell
     local -a wnames=(Sun Mon Tue Wed Thu Fri Sat)
     (( _UI_DIARY_IDX >= list_rows )) && start=$(( _UI_DIARY_IDX - list_rows + 1 ))
-    _UI_DIARY_Y1=7
-    _UI_DIARY_Y2=$(( 6 + list_rows ))
+    _UI_DIARY_Y1=6
+    _UI_DIARY_Y2=$(( 5 + list_rows ))
     _UI_DIARY_LIST_X2=$(( 2 + lw ))
     _UI_DIARY_OFFSET="$start"
     _UI_DIARY_TWO="$two"
