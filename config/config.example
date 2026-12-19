@@ -40,6 +40,7 @@ TG_OLLAMA_ALLOW_REMOTE="false" # keep AI traffic on this machine
 TG_OLLAMA_KEEP_ALIVE="5m"      # RAM is freed this long after the last AI request (e.g. 1m, 0 = right away)
 
 TG_UI_THEME="default"          # dashboard theme: default, nord, gruvbox, mono
+TG_UI_MOUSE="true"             # mouse clicks and scroll wheel (hold Shift to select text)
 
 TG_NOTIFICATION_ENABLED="true"
 TG_LOG_LEVEL="info"

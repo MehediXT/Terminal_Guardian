@@ -187,3 +187,68 @@ CFG
     [[ "$output" == *"┼"* ]]
     [[ "$output" == *"Grid task"* ]]
 }
+
+@test "SGR mouse sequences parse click, wheel and ignored events" {
+    run bash -c '
+        source "$1/src/ui/dashboard.sh"
+        printf "\033[<0;12;2M" | { _tg_ui_read_key k 0.2; echo "$k:$_UI_MOUSE_X:$_UI_MOUSE_Y:$_UI_MOUSE_ACTION"; }
+        printf "\033[<64;10;6M" | { _tg_ui_read_key k 0.2; echo "$k:$_UI_MOUSE_X:$_UI_MOUSE_Y"; }
+        printf "\033[<65;10;6M" | { _tg_ui_read_key k 0.2; echo "$k:$_UI_MOUSE_X:$_UI_MOUSE_Y"; }
+        printf "\033[<0;12;2m" | { _tg_ui_read_key k 0.2; echo "$k"; }
+        printf "\033[<2;12;2M" | { _tg_ui_read_key k 0.2; echo "$k"; }
+    ' _ "$BATS_TEST_DIRNAME/.."
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "MOUSE_CLICK:12:2:press" ]
+    [ "${lines[1]}" = "MOUSE_WHEEL_UP:10:6" ]
+    [ "${lines[2]}" = "MOUSE_WHEEL_DOWN:10:6" ]
+    [ "${lines[3]}" = "MOUSE_IGNORE" ]
+    [ "${lines[4]}" = "MOUSE_IGNORE" ]
+}
+
+@test "tab bar click selects the matching screen and TG_UI_MOUSE=false disables tracking" {
+    run env TG_UI_COLS=120 TG_UI_ROWS=32 bash -c '
+        source "$1"; tg_config_load ""
+        tg_load_module ui/dashboard.sh
+        _tg_ui_init_colors
+        _tg_ui_build_tabbar out 116 "1" "" ""
+        [ "${#_UI_TAB_HITBOXES[@]}" -eq 10 ]
+        active_view="1" selected_idx=0 show_all_tasks="false" search_query=""
+        _tg_ui_refresh_data() { echo "refresh:$1"; }
+        IFS=":" read -r tkey x1 x2 <<< "${_UI_TAB_HITBOXES[1]}"
+        _UI_MOUSE_X="$x1"; _UI_MOUSE_Y=2
+        _tg_ui_handle_mouse MOUSE_CLICK
+        echo "view:$active_view"
+        TG_UI_MOUSE=false
+        _tg_ui_mouse_enabled && echo "enabled" || echo "disabled"
+    ' _ "$TG_BIN"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"refresh:2"* ]]
+    [[ "$output" == *"view:2"* ]]
+    [[ "$output" == *"disabled"* ]]
+}
+
+@test "clicking task rows selects and toggles; wheel scrolls diary entry pane" {
+    run bash -c '
+        source "$1/src/ui/dashboard.sh"
+        active_view="1" selected_idx=0 show_all_tasks="false" search_query=""
+        _UI_TASK_ROWS=("1" "2" "3")
+        _UI_TASKS_Y1=4 _UI_TASKS_Y2=8 _UI_TASKS_X2=50 _UI_TASKS_OFFSET=0
+        _tg_ui_toggle_selected_task() { echo "toggle:$1"; }
+        _tg_ui_refresh_data() { :; }
+        _UI_MOUSE_X=10 _UI_MOUSE_Y=5
+        _tg_ui_handle_mouse MOUSE_CLICK
+        echo "sel1:$selected_idx"
+        _tg_ui_handle_mouse MOUSE_CLICK
+        active_view="8" _UI_DIARY_TWO="true" _UI_DIARY_LIST_X2=35 _UI_DIARY_SCROLL=0
+        _UI_MOUSE_X=45 _UI_MOUSE_Y=10
+        _tg_ui_handle_mouse MOUSE_WHEEL_DOWN
+        echo "scroll:$_UI_DIARY_SCROLL"
+        _tg_ui_handle_mouse MOUSE_WHEEL_UP
+        echo "scroll_up:$_UI_DIARY_SCROLL"
+    ' _ "$BATS_TEST_DIRNAME/.."
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"sel1:1"* ]]
+    [[ "$output" == *"toggle:1"* ]]
+    [[ "$output" == *"scroll:3"* ]]
+    [[ "$output" == *"scroll_up:0"* ]]
+}
