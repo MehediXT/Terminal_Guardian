@@ -1533,25 +1533,25 @@ _tg_ui_q_focus_history() {
         _tg_ui_quiet_sqlite "
             SELECT
                 f.id,
-                COALESCE(SUBSTR(t.title, 1, 32), '(no task)') AS task,
-                CAST(f.planned_minutes AS TEXT) || 'm' AS plan,
-                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-') AS actual,
+                COALESCE(SUBSTR(t.title, 1, 32), '(no task)'),
+                CAST(f.planned_minutes AS TEXT) || 'm',
+                COALESCE(CAST(f.actual_seconds / 60 AS TEXT) || 'm', '-'),
                 f.status,
-                strftime('%Y-%m-%d %H:%M', f.started_at, 'localtime') AS started
+                strftime('%Y-%m-%d %H:%M', f.started_at, 'localtime')
             FROM focus_sessions f
             LEFT JOIN tasks t ON t.id = f.task_id
             ORDER BY datetime(f.started_at) DESC
             LIMIT 8;
-        " -header -column
+        " -noheader -separator $'\x1f'
     else
-        _tg_ui_quiet_psql -P "null=-" -f - <<'SQL'
+        _tg_ui_quiet_psql -t -A -F $'\x1f' -P "null=-" -f - <<'SQL'
 SELECT
     f.id,
-    COALESCE(LEFT(t.title, 32), '(no task)') AS task,
-    f.planned_minutes || 'm' AS plan,
-    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-') AS actual,
+    COALESCE(LEFT(t.title, 32), '(no task)'),
+    f.planned_minutes || 'm',
+    COALESCE((f.actual_seconds / 60)::TEXT || 'm', '-'),
     f.status,
-    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI') AS started
+    TO_CHAR(f.started_at, 'YYYY-MM-DD HH24:MI')
 FROM focus_sessions f
 LEFT JOIN tasks t ON t.id = f.task_id
 ORDER BY f.started_at DESC
@@ -1754,19 +1754,19 @@ _tg_ui_render_subscreen() {
             out_lines+=("    ${_UI_BOLD}${fcol}${big[2]}${_UI_RST}")
             out_lines+=("    ${fbar} ${_UI_DIM}${fpct}%${_UI_RST}")
             out_lines+=("")
+            local focus_rule
+            _tg_ui_rulev focus_rule "─" "$(( mw - 4 ))"
+            out_lines+=("  ${_UI_BORDER}${focus_rule}${_UI_RST}")
+            out_lines+=("")
             local ftarget
-            _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 18 ))"
-            out_lines+=("  ${_UI_DIM}Task        ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}  ${_UI_DIM}(t to pick by ID, or select it with j/k on Dashboard/Tasks)${_UI_RST}")
+            _tg_ui_truncv ftarget "$(_tg_ui_focus_target_title)" "$(( mw - 14 ))"
+            out_lines+=("  ${_UI_DIM}Task     ${_UI_RST}${_UI_WHITE}${ftarget}${_UI_RST}")
             if [[ "$_FOCUS_STATE" != "idle" && -n "$_FOCUS_TASK_ID" && "$_FOCUS_TASK_ID" != "${_FOCUS_SESSION_TASK_ID:-}" ]]; then
                 local fnext
-                _tg_ui_truncv fnext "$_FOCUS_TASK_TITLE" "$(( mw - 18 ))"
-                out_lines+=("  ${_UI_DIM}Next task   ${_UI_RST}${fnext}  ${_UI_DIM}(used when this session ends)${_UI_RST}")
+                _tg_ui_truncv fnext "$_FOCUS_TASK_TITLE" "$(( mw - 14 ))"
+                out_lines+=("  ${_UI_DIM}Next     ${_UI_RST}${fnext}")
             fi
-            local len_line="  ${_UI_DIM}Next length ${_UI_RST}${_UI_ACCENT}${_FOCUS_PLANNED_MIN} min${_UI_RST}"
-            [[ "$_FOCUS_STATE" != "idle" ]] && len_line+="  ${_UI_DIM}(this session: ${_FOCUS_SESSION_MIN} min)${_UI_RST}"
-            len_line+="   ${_UI_KEY}n${_UI_RST} ${_UI_DIM}type any${_UI_RST}  ${_UI_KEY}+/-${_UI_RST} ${_UI_DIM}5m${_UI_RST}  ${_UI_KEY}</>${_UI_RST} ${_UI_DIM}1m${_UI_RST}"
-            out_lines+=("$len_line")
-            local pline="  ${_UI_DIM}Presets     ${_UI_RST}" pl pname pmin
+            local pline="  ${_UI_DIM}Presets  ${_UI_RST}" pl pname pmin
             while IFS= read -r pl; do
                 pname="${pl%%:*}"; pmin="${pl#*:}"
                 if (( pmin == _FOCUS_PLANNED_MIN )); then
@@ -1775,31 +1775,42 @@ _tg_ui_render_subscreen() {
                     pline+="${_UI_DIM}[${_UI_RST}${pname} ${pmin}m${_UI_DIM}]${_UI_RST} "
                 fi
             done < <(tg_focus_presets)
-            pline+="  ${_UI_KEY}p${_UI_RST} ${_UI_DIM}next preset${_UI_RST}"
+            if [[ "$_FOCUS_STATE" != "idle" && "$_FOCUS_PLANNED_MIN" != "$_FOCUS_SESSION_MIN" ]]; then
+                pline+=" ${_UI_DIM}(next: ${_FOCUS_PLANNED_MIN}m)${_UI_RST}"
+            fi
             out_lines+=("$pline")
-            local auto_txt="auto after each session"
-            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual (b)"
-            out_lines+=("  ${_UI_DIM}Breaks      ${_UI_RST}short ${TG_BREAK_MINUTES:-10}m · long ${TG_LONG_BREAK_MINUTES:-20}m every ${TG_LONG_BREAK_EVERY:-4} sessions · ${auto_txt}   ${_UI_KEY}b${_UI_RST} ${_UI_DIM}break now${_UI_RST}  ${_UI_KEY}B${_UI_RST} ${_UI_DIM}long break${_UI_RST}")
+            local auto_txt="auto"
+            [[ "${TG_AUTO_BREAK:-true}" != "true" ]] && auto_txt="manual"
+            out_lines+=("  ${_UI_DIM}Breaks   ${_UI_RST}${TG_BREAK_MINUTES:-10}m short · ${TG_LONG_BREAK_MINUTES:-20}m long (every ${TG_LONG_BREAK_EVERY:-4}) · ${auto_txt}")
             local snd="on"
             [[ "${TG_SOUND_ENABLED:-true}" != "true" ]] && snd="off"
-            out_lines+=("  ${_UI_DIM}Sound       ${_UI_RST}${snd} when a session or break ends")
+            out_lines+=("  ${_UI_DIM}Sound    ${_UI_RST}${snd}")
             out_lines+=("")
             out_lines+=("  ${_UI_BOLD}Recent sessions${_UI_RST}")
             if [[ "$_DB_ONLINE" == "true" ]]; then
                 _tg_ui_cached "focus_hist" 5 _tg_ui_q_focus_history
                 if [[ -n "$_UI_CACHE_OUT" ]]; then
-                    local fline
-                    while IFS= read -r fline; do
-                        out_lines+=("  $(_tg_ui_truncate "$fline" "$((mw - 2))")")
+                    local sid stask splan sact sstat sstart scol st_trunc
+                    local task_w=$(( mw - 42 ))
+                    (( task_w < 14 )) && task_w=14
+                    (( task_w > 34 )) && task_w=34
+                    while IFS=$'\x1f' read -r sid stask splan sact sstat sstart; do
+                        [[ -z "$sid" ]] && continue
+                        scol="$_UI_DIM"
+                        [[ "$sstat" == "completed" ]] && scol="$_UI_GREEN"
+                        [[ "$sstat" == "running" ]] && scol="$_UI_CYAN"
+                        [[ "$sstat" == "interrupted" || "$sstat" == "stopped" ]] && scol="$_UI_YELLOW"
+                        _tg_ui_truncv st_trunc "$stask" "$task_w"
+                        out_lines+=("  ${_UI_DIM}#${sid}${_UI_RST}  $(printf "%-${task_w}s" "$st_trunc")  ${_UI_DIM}${splan}/${sact}${_UI_RST}  ${scol}${sstat}${_UI_RST}  ${_UI_DIM}${sstart}${_UI_RST}")
                     done <<< "$_UI_CACHE_OUT"
                 else
-                    out_lines+=("  ${_UI_DIM}No focus sessions recorded yet.${_UI_RST}")
+                    out_lines+=("  ${_UI_DIM}No focus sessions yet.${_UI_RST}")
                 fi
             else
                 out_lines+=("  ${_UI_YELLOW}Database offline.${_UI_RST}")
             fi
             _tg_ui_subscreen_footer "$mw" "$body_rows" \
-                "Space Start/Pause/Skip break|S Stop|n Set time|+/- 5m|</> 1m|p Preset|b Break|t Task|q Back" out_lines
+                "Space Start/Pause/Skip break|S Stop|n Set time|+/- 5m|</> 1m|p Preset|b Break|B Long break|t Task|q Back" out_lines
             ;;
         4)
             _UI_PANEL_TITLE="System Monitor ${_UI_DIM}live"
